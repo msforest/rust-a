@@ -55,9 +55,9 @@ jobs:
         run: |
           set -o pipefail
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          NDK_PATH="$SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
-          echo "NDK: $NDK_PATH"
-          cargo ndk --ndk "$NDK_PATH" --target arm64-v8a --platform 24 \
+          export ANDROID_NDK_HOME="$SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
+          echo "NDK: $ANDROID_NDK_HOME"
+          cargo ndk --target arm64-v8a --platform 24 \
             -o ../app/src/main/jniLibs build --release --lib 2>&1 | tee "$GITHUB_WORKSPACE/rust_build.log"
 
       - name: Report Rust errors as annotations
