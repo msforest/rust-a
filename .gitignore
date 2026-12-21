@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+app/build/
+**/build/
+local.properties
+.gradle
+*.iml
+.idea/
+
+# 签名密钥（绝不入库）
+app/keystore/
+*.jks
+*.keystore
+keystore.properties
+
+# Rust 编译产物（CI 生成，不入库）
+app/src/main/jniLibs/arm64-v8a/*.so
+rust/target/
+
+# 项目数据（非源码）
+.workbuddy/
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 报告生成产物（运行时生成）
+*.md.report

@@ -1,0 +1,48 @@
+[package]
+name = "rustandroid"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "rustandroid"
+crate-type = ["cdylib", "lib"]
+
+# uniffi 绑定生成器入口：CI 里 cargo run --bin uniffi-bindgen 生成 Kotlin 绑定
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
+[dependencies]
+# uniffi 桥接（Android Kotlin 绑定）
+# tokio: 异步导出支持；cli: uniffi-bindgen 命令行
+uniffi = { version = "0.28", features = ["cli", "tokio"] }
+
+
+# 异步运行时
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
+
+# HTTP 客户端：用 rustls-tls 避免 OpenSSL 交叉编译地狱
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+
+# 数据解析
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+scraper = "0.19"
+regex = "1"
+
+# 日期时间
+chrono = { version = "0.4", features = ["serde"] }
+
+# 错误与日志
+thiserror = "1"
+log = "0.4"
+
+# 编码：腾讯行情 GBK 解码
+encoding_rs = "0.8"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

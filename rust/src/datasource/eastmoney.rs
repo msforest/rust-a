@@ -1,0 +1,336 @@
+//! 东方财富数据源：涨停池、龙虎榜、板块列表、资金流、涨跌家数、两融、解禁、新股。
+//! 所有请求走 em_get 统一节流+重试（HttpClient::get_eastmoney）。
+use crate::config;
+use crate::domain::model::*;
+use crate::error::{AppError, AppResult};
+use crate::infra::http::HttpClient;
+use serde_json::Value;
+
+fn sf(v: Option<&Value>) -> f64 {
+    match v {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::String(s)) => s.trim().parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+fn ss(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 涨停板行情中心通用请求（push2ex）
+async fn zt_api(
+    http: &HttpClient,
+    endpoint: &str,
+    sort: &str,
+    date_ymd: &str,
+) -> AppResult<Vec<Value>> {
+    let url = format!("https://push2ex.eastmoney.com/{}", endpoint);
+    let params = vec![
+        ("ut", config::ZTB_UT.to_string()),
+        ("dpt", "wz.ztzt".to_string()),
+        ("Pageindex", "0".to_string()),
+        ("pagesize", "10000".to_string()),
+        ("sort", sort.to_string()),
+        ("date", date_ymd.to_string()),
+    ];
+    let text = http
+        .get_eastmoney(&url, &params, "https://quote.eastmoney.com/")
+        .await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let pool = &json["data"]["pool"];
+    Ok(pool.as_array().cloned().unwrap_or_default())
+}
+
+fn fmt_zt_time(ts: Option<&Value>) -> String {
+    let t = match ts {
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        Some(Value::String(s)) => s.parse().unwrap_or(0),
+        _ => return String::new(),
+    };
+    if t == 0 {
+        return String::new();
+    }
+    let h = t / 10000;
+    let m = (t % 10000) / 100;
+    let s = t % 100;
+    format!("{:02}:{:02}:{:02}", h, m, s)
+}
+
+/// 涨停池
+pub async fn zt_pool(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<LimitPoolRow>> {
+    let rows = zt_api(http, "getTopicZTPool", "fbt:asc", date_ymd).await?;
+    Ok(rows.iter().map(|p| LimitPoolRow {
+        code: ss(p.get("c")),
+        name: ss(p.get("n")),
+        pct: (sf(p.get("zdp")) * 100.0).round() / 100.0,
+        limit_days: sf(p.get("lbc")) as i32,
+        first_seal: fmt_zt_time(p.get("fbt")),
+        industry: ss(p.get("hybk")),
+        zt_stat: format!(
+            "{}天{}板",
+            ss(p["zttj"].get("days")),
+            ss(p["zttj"].get("ct"))
+        ),
+    }).collect())
+}
+
+/// 炸板池（用于数量与炸板率）
+pub async fn zb_pool(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<Value>> {
+    zt_api(http, "getTopicZBPool", "fbt:asc", date_ymd).await
+}
+
+/// 跌停池（用于数量）
+pub async fn dt_pool(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<Value>> {
+    zt_api(http, "getTopicDTPool", "fund:asc", date_ymd).await
+}
+
+/// 昨日涨停池（晋级率）
+pub async fn yesterday_zt(http: &HttpClient, date_ymd: &str) -> AppResult<YesterdayFollow> {
+    let rows = zt_api(http, "getYesterdayZTPool", "zs:desc", date_ymd).await?;
+    if rows.is_empty() {
+        return Ok(YesterdayFollow::default());
+    }
+    let advance = rows.iter().filter(|p| sf(p.get("zdp")) >= 9.8).count();
+    let up = rows.iter().filter(|p| sf(p.get("zdp")) > 0.0).count();
+    let rate = (advance as f64 / rows.len() as f64 * 1000.0).round() / 10.0;
+    Ok(YesterdayFollow {
+        count: rows.len(),
+        advance_rate: rate,
+        up_count: up,
+    })
+}
+
+/// 板块列表（行业 t:2 / 概念 t:3），按涨跌幅降序
+pub async fn board_list(http: &HttpClient, board_type: &str) -> AppResult<BoardSet> {
+    let fs = if board_type == "industry" { "m:90+t:2" } else { "m:90+t:3" };
+    let cfg = config::DataSourceConfig::default();
+    let url = format!("{}/api/qt/clist/get", cfg.push2_host);
+    let params = vec![
+        ("pn", "1".to_string()),
+        ("pz", "200".to_string()),
+        ("po", "1".to_string()),
+        ("np", "1".to_string()),
+        ("fltt", "2".to_string()),
+        ("invt", "2".to_string()),
+        ("fid", "f3".to_string()),
+        ("fs", fs.to_string()),
+        ("fields", "f12,f14,f3,f37".to_string()),
+    ];
+    let text = http.get_eastmoney(&url, &params, "https://quote.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let diff = json["data"]["diff"].as_array().cloned().unwrap_or_default();
+    if diff.is_empty() {
+        return Err(AppError::DataSource("板块列表返回空".into()));
+    }
+
+    let mut rows: Vec<BoardRow> = diff.iter().map(|it| {
+        let raw = sf(it.get("f37"));
+        BoardRow {
+            code: ss(it.get("f12")),
+            name: ss(it.get("f14")),
+            change_pct: sf(it.get("f3")),
+            turnover_yi: if raw != 0.0 { Some(raw / 10000.0) } else { None },
+            src: None,
+        }
+    }).collect();
+    rows.sort_by(|a, b| b.change_pct.partial_cmp(&a.change_pct).unwrap_or(std::cmp::Ordering::Equal));
+
+    let n = rows.len();
+    let avg = rows.iter().map(|r| r.change_pct).sum::<f64>() / n as f64;
+    let top_n = if board_type == "industry" { 5 } else { 10 };
+    let top = rows.iter().take(top_n).cloned().collect();
+    let bottom = if n >= top_n {
+        rows.iter().skip(n - top_n).cloned().collect()
+    } else {
+        rows.clone()
+    };
+    let leader = rows.first().cloned();
+
+    Ok(BoardSet {
+        top,
+        bottom,
+        leader,
+        all_count: n,
+        avg_change: Some((avg * 100.0).round() / 100.0),
+        degraded: false,
+    })
+}
+
+/// 板块主力资金流（行业 t:2 / 概念 t:3），按 net 降序
+pub async fn board_fund_flow(http: &HttpClient, board_type: &str) -> AppResult<FundFlow> {
+    let fs = if board_type == "industry" { "m:90+t:2" } else { "m:90+t:3" };
+    let cfg = config::DataSourceConfig::default();
+    let url = format!("{}/api/qt/clist/get", cfg.push2_host);
+    let params = vec![
+        ("pn", "1".to_string()),
+        ("pz", "1000".to_string()),
+        ("po", "1".to_string()),
+        ("np", "1".to_string()),
+        ("fltt", "2".to_string()),
+        ("invt", "2".to_string()),
+        ("fid", "f62".to_string()),
+        ("fs", fs.to_string()),
+        ("fields", "f12,f14,f3,f62,f184,f204".to_string()),
+    ];
+    let text = http.get_eastmoney(&url, &params, "https://data.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let diff = json["data"]["diff"].as_array().cloned().unwrap_or_default();
+    if diff.is_empty() {
+        return Err(AppError::DataSource("资金流列表返回空".into()));
+    }
+
+    let mut rows: Vec<FundRow> = diff.iter().map(|it| FundRow {
+        code: ss(it.get("f12")),
+        name: ss(it.get("f14")),
+        change_pct: sf(it.get("f3")),
+        main_net: sf(it.get("f62")),
+        main_pct: it.get("f184").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
+        leader: ss(it.get("f204")),
+    }).collect();
+    rows.sort_by(|a, b| b.main_net.partial_cmp(&a.main_net).unwrap_or(std::cmp::Ordering::Equal));
+
+    let in_count = rows.iter().filter(|r| r.main_net > 0.0).count();
+    let out_count = rows.iter().filter(|r| r.main_net < 0.0).count();
+    let inflow = rows.iter().take(10).cloned().collect();
+    let outflow = rows.iter().rev().take(5).cloned().collect();
+
+    Ok(FundFlow { inflow, outflow, in_count, out_count, degraded: false })
+}
+
+/// 全市场涨跌家数（push2 指数快照 f104/f105）
+pub async fn market_breadth(http: &HttpClient) -> AppResult<Breadth> {
+    let cfg = config::DataSourceConfig::default();
+    let hosts = [
+        cfg.push2_host.clone(),
+        "https://push2delay.eastmoney.com".to_string(),
+    ];
+    for host in hosts {
+        let url = format!("{}/api/qt/ulist.np/get", host);
+        let params = vec![
+            ("fltt", "2".to_string()),
+            ("invt", "2".to_string()),
+            ("secids", "1.000001,0.399001".to_string()),
+            ("fields", "f12,f14,f104,f105".to_string()),
+        ];
+        if let Ok(text) = http.get_eastmoney(&url, &params, "https://quote.eastmoney.com/").await {
+            if let Ok(json) = serde_json::from_str::<Value>(&text) {
+                let diff = json["data"]["diff"].as_array().cloned().unwrap_or_default();
+                if !diff.is_empty() {
+                    let up: usize = diff.iter().map(|x| sf(x.get("f104")) as usize).sum();
+                    let down: usize = diff.iter().map(|x| sf(x.get("f105")) as usize).sum();
+                    return Ok(Breadth { up: Some(up), down: Some(down) });
+                }
+            }
+        }
+    }
+    Ok(Breadth::default())
+}
+
+/// 全市场龙虎榜（datacenter）
+pub async fn dragon_tiger(http: &HttpClient, date: &str) -> AppResult<Vec<DragonTigerRow>> {
+    let cfg = config::DataSourceConfig::default();
+    let filter = format!("(TRADE_DATE>='{}')(TRADE_DATE<='{}')", date, date);
+    let params = vec![
+        ("reportName", "RPT_DAILYBILLBOARD_DETAILSNEW".to_string()),
+        ("columns", "ALL".to_string()),
+        ("filter", filter),
+        ("pageNumber", "1".to_string()),
+        ("pageSize", "500".to_string()),
+        ("sortColumns", "BILLBOARD_NET_AMT".to_string()),
+        ("sortTypes", "-1".to_string()),
+        ("source", "WEB".to_string()),
+        ("client", "WEB".to_string()),
+    ];
+    let text = http.get_eastmoney(&cfg.em_base, &params, "https://data.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let data = json["result"]["data"].as_array().cloned().unwrap_or_default();
+    Ok(data.iter().map(|row| DragonTigerRow {
+        code: ss(row.get("SECURITY_CODE")),
+        name: ss(row.get("SECURITY_NAME_ABBR")),
+        reason: ss(row.get("EXPLANATION")),
+        change_pct: (sf(row.get("CHANGE_RATE")) * 100.0).round() / 100.0,
+        net_buy_wan: (sf(row.get("BILLBOARD_NET_AMT")) / 10000.0 * 10.0).round() / 10.0,
+    }).take(10).collect())
+}
+
+/// 通用 datacenter 查询
+async fn datacenter(
+    http: &HttpClient,
+    report: &str,
+    filter: &str,
+    page_size: usize,
+    sort_col: &str,
+) -> AppResult<Vec<Value>> {
+    let cfg = config::DataSourceConfig::default();
+    let params = vec![
+        ("reportName", report.to_string()),
+        ("columns", "ALL".to_string()),
+        ("filter", filter.to_string()),
+        ("pageNumber", "1".to_string()),
+        ("pageSize", page_size.to_string()),
+        ("sortColumns", sort_col.to_string()),
+        ("sortTypes", "-1".to_string()),
+        ("source", "WEB".to_string()),
+        ("client", "WEB".to_string()),
+    ];
+    let text = http.get_eastmoney(&cfg.em_base, &params, "https://data.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    Ok(json["result"]["data"].as_array().cloned().unwrap_or_default())
+}
+
+/// 两融余额
+pub async fn margin_balance(http: &HttpClient) -> AppResult<Margin> {
+    let rows = datacenter(http, "RPTA_RZRQ_LSHJ", "", 2, "DIM_DATE").await?;
+    if rows.len() < 2 {
+        return Err(AppError::DataSource("两融数据不足".into()));
+    }
+    let balance = sf(rows[0].get("RZRQYE")) / 1e8;
+    let prev = sf(rows[1].get("RZRQYE")) / 1e8;
+    let rzjme = sf(rows[0].get("RZJME")) / 1e8;
+    Ok(Margin {
+        date: ss(rows[0].get("DIM_DATE")).chars().take(10).collect(),
+        balance_yi: balance.round(),
+        chg_yi: ((balance - prev) * 10.0).round() / 10.0,
+        rzjme_yi: (rzjme * 10.0).round() / 10.0,
+    })
+}
+
+/// 明日解禁
+pub async fn lift_stocks(http: &HttpClient, date: &str) -> AppResult<Vec<LiftRow>> {
+    let filter = format!("(FREE_DATE>='{}')(FREE_DATE<='{}')", date, date);
+    let rows = datacenter(http, "RPT_LIFT_STAGE", &filter, 100, "LIFT_MARKET_CAP").await?;
+    let mut out: Vec<LiftRow> = rows.iter().map(|r| LiftRow {
+        code: ss(r.get("SECURITY_CODE")),
+        name: ss(r.get("SECURITY_NAME_ABBR")),
+        kind: ss(r.get("FREE_SHARES_TYPE")),
+        mktcap_yi: sf(r.get("LIFT_MARKET_CAP")) / 10000.0,
+    }).collect();
+    out.sort_by(|a, b| b.mktcap_yi.partial_cmp(&a.mktcap_yi).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(out.into_iter().take(5).collect())
+}
+
+/// 明日新股申购
+pub async fn ipo_apply(http: &HttpClient, date: &str) -> AppResult<Vec<IpoRow>> {
+    let filter = format!("(APPLY_DATE>='{}')(APPLY_DATE<='{}')", date, date);
+    let rows = datacenter(http, "RPTA_APP_IPOAPPLY", &filter, 20, "APPLY_DATE").await?;
+    Ok(rows.iter().map(|r| IpoRow {
+        name: ss(r.get("SECURITY_NAME")),
+        board: {
+            let m = ss(r.get("MARKET"));
+            if m.is_empty() { ss(r.get("MARKET_TYPE_NEW")) } else { m }
+        },
+        issue_price: {
+            let v = sf(r.get("ISSUE_PRICE"));
+            if v > 0.0 { Some(v) } else { None }
+        },
+        issue_pe: {
+            let v = sf(r.get("AFTER_ISSUE_PE"));
+            if v > 0.0 { Some(v) } else { None }
+        },
+    }).collect())
+}
