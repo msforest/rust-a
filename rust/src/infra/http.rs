@@ -49,7 +49,7 @@ impl HttpClient {
     pub async fn get_gbk(&self, url: &str) -> AppResult<String> {
         let resp = self.client.get(url).send().await?;
         let bytes = resp.bytes().await.map_err(|e| AppError::Http(e.to_string()))?;
-        let (decoded, _) = encoding_rs::GBK.decode(&bytes);
+        let (decoded, _, _) = encoding_rs::GBK.decode(&bytes);
         Ok(decoded.into_owned())
     }
 

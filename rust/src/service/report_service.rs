@@ -77,8 +77,8 @@ pub async fn collect_data(
 
     // 9. 资金流
     progress!("正在获取资金流向");
-    data.industry_fund = fallback::fund_flow_or_degraded(em::board_fund_flow(http, "industry").await);
-    data.concept_fund = fallback::fund_flow_or_degraded(em::board_fund_flow(http, "concept").await);
+    data.industry_fund = fallback::fund_flow_or_degraded(em::board_fund_flow(http, "industry").await).await;
+    data.concept_fund = fallback::fund_flow_or_degraded(em::board_fund_flow(http, "concept").await).await;
 
     // 10. 量能 + 涨跌家数
     progress!("正在计算量能与涨跌家数");

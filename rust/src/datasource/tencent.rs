@@ -94,7 +94,7 @@ pub async fn index_volumes(http: &HttpClient, code: &str, count: usize) -> AppRe
 /// 两市量比（上证+深证 最新量 / 前 5 日均量，取平均）
 pub async fn volume_ratio(http: &HttpClient) -> Option<f64> {
     let mut parts = Vec::new();
-    for code in ("sh000001", "sz399001") {
+    for code in ["sh000001", "sz399001"] {
         if let Ok(vols) = index_volumes(http, code, 7).await {
             if vols.len() >= 6 {
                 let last = *vols.last().unwrap();
