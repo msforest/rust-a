@@ -53,11 +53,21 @@ jobs:
       - name: Build Rust library (arm64-v8a)
         working-directory: rust
         run: |
+          set -o pipefail
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           NDK_PATH="$SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
           echo "NDK: $NDK_PATH"
           cargo ndk --ndk "$NDK_PATH" --target arm64-v8a --platform 24 \
-            -o ../app/src/main/jniLibs build --release --lib
+            -o ../app/src/main/jniLibs build --release --lib 2>&1 | tee "$GITHUB_WORKSPACE/rust_build.log"
+
+      - name: Report Rust errors as annotations
+        if: failure()
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/rust_build.log" ]; then
+            grep -E "^(error|warning: unused|  -->|error\[)" "$GITHUB_WORKSPACE/rust_build.log" | head -60 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
 
       - name: Generate Kotlin bindings (uniffi)
         working-directory: rust
