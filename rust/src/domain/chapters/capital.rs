@@ -80,7 +80,7 @@ pub fn render(data: &ReportData) -> String {
 
     s.push_str("### 📊 板块主力资金流向概览\n\n");
     s.push_str(&render_fund("行业板块资金流", &data.industry_fund));
-    s.push_str('\n');
+    s.push('\n');
     s.push_str(&render_fund("概念板块资金流", &data.concept_fund));
 
     s.push_str("---\n\n");
