@@ -64,10 +64,19 @@ jobs:
         if: failure()
         run: |
           if [ -f "$GITHUB_WORKSPACE/rust_build.log" ]; then
-            grep -E "^(error|warning: unused|  -->|error\[)" "$GITHUB_WORKSPACE/rust_build.log" | head -60 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            sed 's/\x1b\[[0-9;]*m//g' "$GITHUB_WORKSPACE/rust_build.log" \
+              | grep -iE "error|failed|-->" | tail -40 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
           fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-build-log
+          path: rust_build.log
+          if-no-files-found: ignore
 
       - name: Generate Kotlin bindings (uniffi)
         working-directory: rust
