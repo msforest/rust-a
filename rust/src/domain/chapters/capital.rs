@@ -47,7 +47,7 @@ pub fn render(data: &ReportData) -> String {
             let reason = if r.reason.chars().count() > 22 {
                 format!("{}…", r.reason.chars().take(22).collect::<String>())
             } else { r.reason.clone() };
-            s.push_str(&format!("| {} | {} | {:.1f} | {:+.2}% | {} |\n",
+            s.push_str(&format!("| {} | {} | {:.1} | {:+.2}% | {} |\n",
                 r.code, r.name, r.net_buy_wan, r.change_pct, reason));
         }
         s.push('\n');
