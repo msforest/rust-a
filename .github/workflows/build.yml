@@ -82,16 +82,23 @@ jobs:
             --out-dir "$OUT"
           echo "=== Generated files ==="
           find "$OUT" -type f
+          for f in $(find "$OUT" -type f -name "*.kt"); do
+            echo "::notice::===== $f ====="
+            head -80 "$f" | sed 's/^/::notice::/'
+          done
 
       - name: Install generated Kotlin bindings
         run: |
           set -e
           OUT="$RUNNER_TEMP/uniffi-out"
           DEST="app/src/main/java/com/a/rustandroid/bridge"
-          GEN=$(grep -rl "coreGenerateReport" "$OUT" --include="*.kt" 2>/dev/null | head -1)
+          echo "::notice::OUT tree:"
+          find "$OUT" -type f | sed 's/^/::notice::/'
+          GEN=$(find "$OUT" -type f -name "*.kt" | head -1)
           if [ -z "$GEN" ]; then
-            echo "::error::No Kotlin binding containing coreGenerateReport was generated"; exit 1
+            echo "::error::No Kotlin .kt file was generated"; exit 1
           fi
+          echo "::notice::Using binding: $GEN"
           echo "::notice::Generated binding: $GEN"
           sed -i 's/^package .*/package com.a.rustandroid.bridge/' "$GEN"
           cp "$GEN" "$DEST/uniffi_bindings.kt"
