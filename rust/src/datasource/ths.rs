@@ -80,6 +80,50 @@ pub async fn limit_up_themes(http: &HttpClient, date_ymd: &str) -> AppResult<The
     })
 }
 
+/// 涨停揭秘个股级题材归因（个股级列表，供板块龙头 Layer 2 成员匹配）。
+/// 返回 [{code, name, reason(题材,+号组合), limit_days}]，失败返回空。
+pub async fn limit_up_stocks(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<crate::domain::sector_leader::Member>> {
+    let url = format!(
+        "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=200&date={}&field=199112,10,9001,330323,330324,330325,9002,330329,133971,133970,1968584,3475914,9003,9004&filter=HS,GEM2STAR&order_field=330324&order_type=0",
+        date_ymd
+    );
+    let text = http.get_text(&url, Some("https://data.10jqka.com.cn/")).await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let info = json["data"]["info"].as_array().cloned().unwrap_or_default();
+    let sval = |v: Option<&Value>| -> String {
+        match v {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        }
+    };
+    let fval = |v: Option<&Value>| -> f64 {
+        match v {
+            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+            Some(Value::String(s)) => s.parse().unwrap_or(0.0),
+            _ => 0.0,
+        }
+    };
+    Ok(info.iter().map(|it| {
+        let code = {
+            let c = sval(it.get("code"));
+            if c.is_empty() { sval(it.get("stock_code")) } else { c }
+        };
+        let name = {
+            let n = sval(it.get("name"));
+            if n.is_empty() { sval(it.get("stock_name")) } else { n }
+        };
+        let ld = fval(it.get("limit_up_days")).max(fval(it.get("lbc")));
+        crate::domain::sector_leader::Member {
+            code,
+            name,
+            reason: sval(it.get("reason_type")),
+            limit_days: if ld > 0.0 { ld as i32 } else { 1 },
+            ..Default::default()
+        }
+    }).filter(|m| !m.code.is_empty()).collect())
+}
+
 /// 北向资金（同花顺 hsgtApi dayChart）
 pub async fn northbound(http: &HttpClient) -> AppResult<NorthBound> {
     let url = "https://data.hexin.cn/market/hsgtApi/method/dayChart/";

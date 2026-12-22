@@ -16,6 +16,7 @@ import com.a.rustandroid.di.AppContainer
 import com.a.rustandroid.ui.detail.DetailScreen
 import com.a.rustandroid.ui.placeholder.PlaceholderScreen
 import com.a.rustandroid.ui.review.ReviewScreen
+import com.a.rustandroid.ui.sectorleader.SectorLeaderScreen
 import com.a.rustandroid.ui.settings.SettingsScreen
 
 class MainActivity : ComponentActivity() {
@@ -31,18 +32,26 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppRoot(container: AppContainer) {
     var tab by remember { mutableIntStateOf(1) } // 默认今日复盘
-    var detailDate by remember { mutableStateOf<String?>(null) }
+    // 详情页：kind = review / sector
+    var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = androidx.compose.ui.graphics.Color(0xFFC62828),
     )) {
         Surface(modifier = Modifier.fillMaxSize()) {
-            if (detailDate != null) {
+            if (detail != null) {
+                val (kind, date) = detail!!
+                val markdown = if (kind == "sector") {
+                    container.sectorLeaderStore.load(date) ?: "# 报告加载失败"
+                } else {
+                    container.reportStore.load(date) ?: "# 报告加载失败"
+                }
+                val title = if (kind == "sector") "$date 板块龙头" else "$date 复盘"
                 DetailScreen(
-                    date = detailDate!!,
-                    store = container.reportStore,
-                    onBack = { detailDate = null },
+                    title = title,
+                    markdown = markdown,
+                    onBack = { detail = null },
                 )
             } else if (showSettings) {
                 SettingsScreen(onBack = { showSettings = false })
@@ -74,8 +83,9 @@ fun AppRoot(container: AppContainer) {
                     Box(modifier = Modifier.padding(padding)) {
                         when (tab) {
                             0 -> PlaceholderScreen("今日早盘")
-                            1 -> ReviewScreen(container, onOpenDetail = { detailDate = it })
-                            2 -> PlaceholderScreen("尾盘买入")
+                            1 -> ReviewScreen(container, onOpenDetail = { detail = "review" to it })
+                            2 -> SectorLeaderScreen(container, onOpenDetail = { detail = "sector" to it })
+                            3 -> PlaceholderScreen("尾盘买入")
                         }
                     }
                 }
@@ -88,5 +98,6 @@ private data class TabItem(val label: String, val icon: ImageVector)
 private val tabs = listOf(
     TabItem("今日早盘", Icons.Default.WbSunny),
     TabItem("今日复盘", Icons.Default.Assessment),
+    TabItem("板块龙头", Icons.Default.Star),
     TabItem("尾盘买入", Icons.Default.ShoppingCart),
 )

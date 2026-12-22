@@ -22,6 +22,18 @@ fn ss(v: Option<&Value>) -> String {
     }
 }
 
+/// 可空数值：'-'/''/缺失 -> None，否则 Some(f64)
+fn so(v: Option<&Value>) -> Option<f64> {
+    match v {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => {
+            let t = s.trim();
+            if t.is_empty() || t == "-" || t == "--" { None } else { t.parse().ok() }
+        }
+        _ => None,
+    }
+}
+
 /// 涨停板行情中心通用请求（push2ex）
 async fn zt_api(
     http: &HttpClient,
@@ -87,6 +99,11 @@ pub async fn zb_pool(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<Value>>
 /// 跌停池（用于数量）
 pub async fn dt_pool(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<Value>> {
     zt_api(http, "getTopicDTPool", "fund:asc", date_ymd).await
+}
+
+/// 昨日涨停池原始行（供板块龙头候选池成员匹配）
+pub async fn yesterday_pool(http: &HttpClient, date_ymd: &str) -> AppResult<Vec<Value>> {
+    zt_api(http, "getYesterdayZTPool", "zs:desc", date_ymd).await
 }
 
 /// 昨日涨停池（晋级率）
@@ -333,4 +350,167 @@ pub async fn ipo_apply(http: &HttpClient, date: &str) -> AppResult<Vec<IpoRow>> 
             if v > 0.0 { Some(v) } else { None }
         },
     }).collect())
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 板块龙头三步漏斗专用取数（移植自 fund_sector_leader.py）
+// ═══════════════════════════════════════════════════════════════════════
+
+use crate::domain::sector_leader::BoardFundRow as SlBoardFundRow;
+
+/// 板块资金流（今日/5日/10日），一次拿 f62/f164/f174/f204。
+/// industry: m:90+t:2, concept: m:90+t:3。返回原始行，btype 由调用方标注。
+pub async fn board_fund_flow_multi(
+    http: &HttpClient,
+    board_type: &str,
+) -> AppResult<Vec<SlBoardFundRow>> {
+    let fs = if board_type == "industry" { "m:90+t:2" } else { "m:90+t:3" };
+    let cfg = config::DataSourceConfig::default();
+    let url = format!("{}/api/qt/clist/get", cfg.push2_host);
+    let params = vec![
+        ("pn", "1".to_string()),
+        ("pz", "1000".to_string()),
+        ("po", "1".to_string()),
+        ("np", "1".to_string()),
+        ("fltt", "2".to_string()),
+        ("invt", "2".to_string()),
+        ("fid", "f62".to_string()),
+        ("fs", fs.to_string()),
+        ("fields", "f12,f14,f3,f62,f164,f174,f204".to_string()),
+    ];
+    let text = http.get_eastmoney(&url, &params, "https://data.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let diff = json["data"]["diff"].as_array().cloned().unwrap_or_default();
+    Ok(diff.iter().map(|it| SlBoardFundRow {
+        btype: String::new(),
+        code: ss(it.get("f12")),
+        name: {
+            let n = ss(it.get("f14"));
+            if n.is_empty() { "未知".to_string() } else { n }
+        },
+        chg: sf(it.get("f3")),
+        net1: sf(it.get("f62")),
+        net5: so(it.get("f164")),
+        net10: so(it.get("f174")),
+        leader: ss(it.get("f204")),
+        leader_code: None,
+        src: "em".to_string(),
+        margin_ok: None,
+        why: String::new(),
+    }).collect())
+}
+
+/// 个股主力资金流日级序列（push2his fflow daykline）。
+/// 返回近 days 日 {pos_days(净流入天数), last(最新日净额元), sum(合计元)}；失败 None。
+pub async fn stock_main_flow(http: &HttpClient, code6: &str, days: usize) -> AppResult<Option<crate::domain::sector_leader::StockFlow>> {
+    let mk = if code6.starts_with('6') || code6.starts_with('9') { "1" } else { "0" };
+    let url = "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get";
+    let params = vec![
+        ("secid", format!("{}.{}", mk, code6)),
+        ("fields1", "f1,f2,f3,f7".to_string()),
+        ("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65".to_string()),
+        ("lmt", "12".to_string()),
+    ];
+    let text = http.get_eastmoney(url, &params, "https://data.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let klines = json["data"]["klines"].as_array().cloned().unwrap_or_default();
+    let mut nets: Vec<f64> = Vec::new();
+    for line in &klines {
+        let s = line.as_str().unwrap_or("");
+        let parts: Vec<&str> = s.split(',').collect();
+        if parts.len() >= 2 {
+            nets.push(parts[1].trim().parse::<f64>().unwrap_or(0.0));
+        }
+    }
+    if nets.is_empty() {
+        return Ok(None);
+    }
+    let tail: Vec<f64> = nets.into_iter().rev().take(days).collect();
+    let pos_days = tail.iter().filter(|v| **v > 0.0).count() as i32;
+    let last = *tail.first().unwrap_or(&0.0);
+    let sum: f64 = tail.iter().sum();
+    Ok(Some(crate::domain::sector_leader::StockFlow { pos_days, last, sum }))
+}
+
+/// 批量个股快照（ulist.np push2delay）。失败时由调用方降级腾讯。
+/// 返回 {code6: StockSnap}。ulist 字段 f21=流通市值(元), f62=今日主力净额(元)。
+pub async fn stocks_snapshot(http: &HttpClient, codes6: &[String]) -> AppResult<std::collections::HashMap<String, crate::domain::sector_leader::StockSnap>> {
+    let mut out = std::collections::HashMap::new();
+    if codes6.is_empty() {
+        return Ok(out);
+    }
+    let secids = codes6.iter()
+        .map(|c| format!("{}.{}", if c.starts_with('6') || c.starts_with('9') { "1" } else { "0" }, c))
+        .collect::<Vec<_>>()
+        .join(",");
+    let url = "https://push2delay.eastmoney.com/api/qt/ulist.np/get";
+    let params = vec![
+        ("fltt", "2".to_string()),
+        ("invt", "2".to_string()),
+        ("secids", secids),
+        ("fields", "f12,f14,f2,f3,f8,f21,f62".to_string()),
+    ];
+    let resp = http.get_eastmoney(url, &params, "https://quote.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&resp)?;
+    let diff = json["data"]["diff"].as_array().cloned().unwrap_or_default();
+    for it in diff {
+        let c = ss(it.get("f12"));
+        if c.is_empty() { continue; }
+        let mv = so(it.get("f21"));
+        out.insert(c, crate::domain::sector_leader::StockSnap {
+            name: ss(it.get("f14")),
+            pct: sf(it.get("f3")),
+            turnover: so(it.get("f8")),
+            float_mv_yi: mv.map(|v| v / 1e8),
+            main_net: so(it.get("f62")),
+        });
+    }
+    Ok(out)
+}
+
+/// 近 days 自然日全市场减持公告股票集合（RPT_SHARE_HOLDER_INCREASE, DIRECTION=减持）。
+pub async fn recent_reduce_set(http: &HttpClient, days: i64) -> AppResult<std::collections::HashSet<String>> {
+    use chrono::{Local, Duration};
+    let d1 = Local::now().format("%Y-%m-%d").to_string();
+    let d0 = (Local::now() - Duration::days(days)).format("%Y-%m-%d").to_string();
+    let filter = format!("(DIRECTION=\"减持\")(NOTICE_DATE>='{}')(NOTICE_DATE<='{}')", d0, d1);
+    let rows = datacenter(http, "RPT_SHARE_HOLDER_INCREASE", &filter, 1000, "NOTICE_DATE").await?;
+    Ok(rows.iter().map(|r| ss(r.get("SECURITY_CODE"))).filter(|c| !c.is_empty()).collect())
+}
+
+/// 未来 days 自然日解禁表：{code: 最大单笔解禁市值(亿)}（RPT_LIFT_STAGE）。
+pub async fn upcoming_unlock(http: &HttpClient, days: i64) -> AppResult<std::collections::HashMap<String, f64>> {
+    use chrono::{Local, Duration};
+    let d0 = Local::now().format("%Y-%m-%d").to_string();
+    let d1 = (Local::now() + Duration::days(days)).format("%Y-%m-%d").to_string();
+    let filter = format!("(FREE_DATE>='{}')(FREE_DATE<='{}')", d0, d1);
+    let rows = datacenter(http, "RPT_LIFT_STAGE", &filter, 1000, "LIFT_MARKET_CAP").await?;
+    let mut out = std::collections::HashMap::new();
+    for r in rows {
+        let c = ss(r.get("SECURITY_CODE"));
+        if c.is_empty() { continue; }
+        let cap = sf(r.get("LIFT_MARKET_CAP")) / 10000.0; // 万元 -> 亿
+        let e = out.entry(c).or_insert(0.0f64);
+        if cap > *e { *e = cap; }
+    }
+    Ok(out)
+}
+
+/// 个股融资余额近 days 日是否连增（RPTA_WEB_RZRQ_GGMX，日级，元）。
+/// 返回 {inc_days, ok: inc_days >= days-1}；失败 None。
+pub async fn margin_streak(http: &HttpClient, code6: &str, days: usize) -> AppResult<Option<MarginStreak>> {
+    let filter = format!("(SCODE=\"{}\")", code6);
+    let rows = datacenter(http, "RPTA_WEB_RZRQ_GGMX", &filter, days + 1, "DATE").await?;
+    if rows.len() < 2 {
+        return Ok(None);
+    }
+    let vals: Vec<f64> = rows.iter().take(days + 1).map(|r| sf(r.get("RZYE"))).collect();
+    let inc_days = vals.windows(2).filter(|w| w[1] > w[0]).count() as i32;
+    Ok(Some(MarginStreak { inc_days, ok: inc_days >= days as i32 - 1 }))
+}
+
+#[derive(Clone, Debug)]
+pub struct MarginStreak {
+    pub inc_days: i32,
+    pub ok: bool,
 }

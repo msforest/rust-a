@@ -27,7 +27,21 @@ object RustBridge {
         coreGenerateReport(date, callback)
     }
 
+    suspend fun generateSectorLeaders(
+        date: String,
+        onProgress: (Int, String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val callback = object : ReportProgress {
+            override fun onProgress(percent: Int, message: String) {
+                onProgress(percent, message)
+            }
+        }
+        coreGenerateSectorLeaders(date, callback)
+    }
+
     fun today(): String = coreToday()
 
     fun reportFilename(date: String): String = coreReportFilename(date)
+
+    fun sectorLeaderFilename(date: String): String = coreSectorLeaderFilename(date)
 }

@@ -9,20 +9,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import com.a.rustandroid.data.local.ReportStore
 
-/** 报告详情页：WebView 渲染 Markdown */
+/** 报告详情页：WebView 渲染 Markdown。title 与 markdown 由调用方提供，复盘/板块龙头共用。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(date: String, store: ReportStore, onBack: () -> Unit) {
-    val html = remember(date) {
-        val markdown = store.load(date) ?: "# 报告加载失败"
-        buildHtml(markdown)
-    }
+fun DetailScreen(title: String, markdown: String, onBack: () -> Unit) {
+    val html = remember(markdown) { buildHtml(markdown) }
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("$date 复盘") },
+            title = { Text(title) },
             navigationIcon = {
                 TextButton(onClick = onBack) { Text("返回") }
             }

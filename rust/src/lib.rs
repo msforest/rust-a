@@ -59,6 +59,26 @@ pub fn core_report_filename(date: String) -> String {
     format!("{}-复盘.md", d)
 }
 
+/// 生成板块龙头报告文件名
+#[uniffi::export]
+pub fn core_sector_leader_filename(date: String) -> String {
+    let d = normalize_date(&date);
+    format!("{}-板块龙头.md", d)
+}
+
+/// 生成板块龙头筛选报告（资金→板块→龙头三步漏斗，含进度回调）。
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn core_generate_sector_leaders(
+    date: String,
+    progress: Box<dyn ReportProgress>,
+) -> Result<String, error::AppError> {
+    let date = normalize_date(&date);
+    validate_date(&date)?;
+    let ds = datasource::DataSources::new()?;
+    let cb = ProgressBridge { inner: progress };
+    service::sector_leader_service::generate(&ds, &date, &cb).await
+}
+
 fn normalize_date(date: &str) -> String {
     if date.trim().is_empty() {
         Local::now().format("%Y-%m-%d").to_string()

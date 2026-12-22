@@ -4,6 +4,7 @@ pub mod eastmoney;
 pub mod ths;
 pub mod sina;
 pub mod fallback;
+pub mod cls;
 
 use crate::error::AppResult;
 use crate::infra::http::HttpClient;

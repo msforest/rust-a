@@ -91,6 +91,126 @@ pub async fn index_volumes(http: &HttpClient, code: &str, count: usize) -> AppRe
     Err(AppError::DataSource(format!("腾讯日K {} 请求失败", code)))
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// 板块龙头三步漏斗专用取数（移植自 fund_sector_leader.py）
+// ═══════════════════════════════════════════════════════════════════════
+
+use crate::domain::sector_leader::StockSnap;
+
+/// 个股批量行情。codes 形如 sh600000/sz000001。
+/// ⚠️ 字段位置与指数不同：个股换手率=vals[38]、成交额(万)=vals[37]、流通市值(亿)=vals[44]。
+pub async fn stock_quotes(
+    http: &HttpClient,
+    codes: &[String],
+) -> AppResult<std::collections::HashMap<String, StockSnap>> {
+    let mut out = std::collections::HashMap::new();
+    if codes.is_empty() {
+        return Ok(out);
+    }
+    let url = format!(
+        "{}/q={}",
+        config::DataSourceConfig::default().tencent_quote_host,
+        codes.join(",")
+    );
+    let raw = http.get_gbk(&url).await?;
+    for line in raw.trim().split(';') {
+        if !line.contains('=') || !line.contains('"') {
+            continue;
+        }
+        let inner = match line.split('"').nth(1) {
+            Some(v) => v,
+            None => continue,
+        };
+        let vals: Vec<&str> = inner.split('~').collect();
+        if vals.len() < 45 {
+            continue;
+        }
+        let raw_code = line.split('=').next().unwrap_or("").trim().replace("v_", "");
+        let is_index = raw_code.starts_with("sh000") || raw_code.starts_with("sz399");
+        let turnover_idx = if is_index { 43 } else { 38 };
+        let turnover = vals.get(turnover_idx).and_then(|s| s.parse::<f64>().ok()).filter(|v| *v > 0.0);
+        let float_mv = vals.get(44).and_then(|s| s.parse::<f64>().ok()).filter(|v| *v > 0.0);
+        out.insert(raw_code, StockSnap {
+            name: vals[1].to_string(),
+            price: safe_float(vals[3]),
+            pct: safe_float(vals[32]),
+            turnover,
+            float_mv_yi: float_mv,
+            main_net: None,
+        });
+    }
+    Ok(out)
+}
+
+/// 个股日 K（前复权优先）。返回 [(date, close, volume)]，失败返回空。
+pub async fn stock_kline(
+    http: &HttpClient,
+    code: &str,
+    count: usize,
+) -> Vec<(String, f64, f64)> {
+    for host in config::TENCENT_KLINE_HOSTS {
+        let url = format!(
+            "{}/appstock/app/fqkline/get?param={},day,,,{},qfq",
+            host, code, count
+        );
+        let text = match http.get_text(&url, Some("https://gu.qq.com/")).await {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let json: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let node = &json["data"][code];
+        let arr = node["qfqday"].as_array()
+            .or_else(|| node["day"].as_array());
+        if let Some(arr) = arr {
+            let bars: Vec<(String, f64, f64)> = arr.iter().filter_map(|it| {
+                let day = it.get(0)?.as_str()?.to_string();
+                let close = it.get(2)?.as_str()?.parse::<f64>().ok()?;
+                let vol = it.get(5)?.as_str()?.parse::<f64>().ok()?;
+                Some((day, close, vol))
+            }).collect();
+            if !bars.is_empty() {
+                return bars;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// 股票名 → 腾讯代码(shXXXXXX/szXXXXXX)，走 smartbox 联想。
+/// 实测字段序 `市场~代码~名称~拼音~类型`，段间 ^ 分隔，代码不带市场前缀。
+pub async fn name_to_code(http: &HttpClient, name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "https://smartbox.gtimg.cn/s3/?v=2&q={}&t=all",
+        name
+    );
+    let text = http.get_gbk(&url).await.ok()?;
+    let body = text.split('"').nth(1).unwrap_or("");
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    for seg in body.split('^') {
+        let f: Vec<&str> = seg.split('~').collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let mk = f[0].to_lowercase();
+        if mk != "sh" && mk != "sz" {
+            continue; // 只取沪深 A 股
+        }
+        candidates.push((f[2].to_string(), format!("{}{}", mk, f[1])));
+    }
+    for (nm, code) in &candidates {
+        if nm == name {
+            return Some(code.clone());
+        }
+    }
+    candidates.first().map(|x| x.1.clone())
+}
+
 /// 两市量比（上证+深证 最新量 / 前 5 日均量，取平均）
 pub async fn volume_ratio(http: &HttpClient) -> Option<f64> {
     let mut parts = Vec::new();

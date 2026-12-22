@@ -40,6 +40,11 @@ log = "0.4"
 # 编码：腾讯行情 GBK 解码
 encoding_rs = "0.8"
 
+# 财联社快讯接口签名 md5(sha1(qs))
+md-5 = "0.10"
+sha1 = "0.10"
+hex = "0.4"
+
 [profile.release]
 opt-level = "z"
 lto = true
