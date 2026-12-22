@@ -459,6 +459,7 @@ pub async fn stocks_snapshot(http: &HttpClient, codes6: &[String]) -> AppResult<
         let mv = so(it.get("f21"));
         out.insert(c, crate::domain::sector_leader::StockSnap {
             name: ss(it.get("f14")),
+            price: sf(it.get("f2")),
             pct: sf(it.get("f3")),
             turnover: so(it.get("f8")),
             float_mv_yi: mv.map(|v| v / 1e8),
