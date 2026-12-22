@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.a.rustandroid.BuildConfig
+import com.a.rustandroid.ui.settings.update.UpdateDialog
 import com.a.rustandroid.ui.settings.update.UpdateManager
 import kotlinx.coroutines.launch
 
