@@ -73,22 +73,30 @@ jobs:
       - name: Generate Kotlin bindings (uniffi)
         working-directory: rust
         run: |
+          OUT="$RUNNER_TEMP/uniffi-out"
+          rm -rf "$OUT" && mkdir -p "$OUT"
           cargo run --bin uniffi-bindgen -- generate \
             --library target/aarch64-linux-android/release/librustandroid.so \
             --language kotlin \
             --config uniffi.toml \
-            --out-dir ../app/src/main/java/com/a/rustandroid/bridge
+            --out-dir "$OUT"
+          echo "=== Generated files ==="
+          find "$OUT" -type f
 
-      - name: Diagnose generated Kotlin bindings
-        if: always()
-        working-directory: rust
+      - name: Install generated Kotlin bindings
         run: |
-          for f in $(find ../app/src/main/java/com/a/rustandroid/bridge -name "*.kt" -type f 2>/dev/null); do
-            echo "::warning::FILE $f"
-            grep -E "^package |fun core|interface ReportProgress|fun onProgress" "$f" | head -30 | while IFS= read -r line; do
-              echo "::warning::$line"
-            done
-          done
+          set -e
+          OUT="$RUNNER_TEMP/uniffi-out"
+          DEST="app/src/main/java/com/a/rustandroid/bridge"
+          GEN=$(grep -rl "coreGenerateReport" "$OUT" --include="*.kt" 2>/dev/null | head -1)
+          if [ -z "$GEN" ]; then
+            echo "::error::No Kotlin binding containing coreGenerateReport was generated"; exit 1
+          fi
+          echo "::notice::Generated binding: $GEN"
+          sed -i 's/^package .*/package com.a.rustandroid.bridge/' "$GEN"
+          cp "$GEN" "$DEST/uniffi_bindings.kt"
+          echo "::notice::Installed binding header:"
+          grep -E "^package|fun core|interface ReportProgress" "$DEST/uniffi_bindings.kt" | head -20
 
       - name: Restore signing keystore
         if: env.KEYSTORE_BASE64 != ''

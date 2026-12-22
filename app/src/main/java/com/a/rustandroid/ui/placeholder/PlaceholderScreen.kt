@@ -12,12 +12,7 @@ import androidx.compose.ui.unit.dp
 fun PlaceholderScreen(title: String) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = androidx.compose.material.icons.Icons.Default.Build,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text("🔧", style = MaterialTheme.typography.displayMedium)
             Spacer(Modifier.height(16.dp))
             Text(title, style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
