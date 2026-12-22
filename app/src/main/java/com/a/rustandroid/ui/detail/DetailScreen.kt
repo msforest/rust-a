@@ -4,6 +4,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -20,7 +22,9 @@ fun DetailScreen(title: String, markdown: String, onBack: () -> Unit) {
         TopAppBar(
             title = { Text(title) },
             navigationIcon = {
-                TextButton(onClick = onBack) { Text("返回") }
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
             }
         )
     }) { padding ->

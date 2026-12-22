@@ -2,6 +2,7 @@ package com.a.rustandroid
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
@@ -35,6 +36,15 @@ fun AppRoot(container: AppContainer) {
     // 详情页：kind = review / sector
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+
+    // 安卓系统返回键：详情页 > 设置页 > 主界面，逐级回退；主界面不拦截，交系统默认退出
+    BackHandler(enabled = detail != null || showSettings) {
+        if (detail != null) {
+            detail = null
+        } else if (showSettings) {
+            showSettings = false
+        }
+    }
 
     MaterialTheme(colorScheme = lightColorScheme(
         primary = androidx.compose.ui.graphics.Color(0xFFC62828),
