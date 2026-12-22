@@ -95,6 +95,9 @@ dependencies {
     // 协程
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
+    // uniffi 生成的 Kotlin 绑定依赖 JNA（Android 必须用 @aar 变体）
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+
     // 网络（自动更新用）：OkHttp + 协程
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.json:json:20240303")
