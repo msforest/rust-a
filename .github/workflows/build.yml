@@ -73,18 +73,21 @@ jobs:
       - name: Generate Kotlin bindings (uniffi)
         working-directory: rust
         run: |
+          set -o pipefail
           OUT="$RUNNER_TEMP/uniffi-out"
           rm -rf "$OUT" && mkdir -p "$OUT"
+          echo "::notice::=== .so metadata check ==="
+          ls -la target/aarch64-linux-android/release/librustandroid.so 2>&1 | sed 's/^/::notice::/'
           cargo run --bin uniffi-bindgen -- generate \
             --library target/aarch64-linux-android/release/librustandroid.so \
             --language kotlin \
-            --config uniffi.toml \
-            --out-dir "$OUT"
-          echo "=== Generated files ==="
-          find "$OUT" -type f
+            --out-dir "$OUT" 2>&1 | tee "$RUNNER_TEMP/bindgen.log" | sed 's/^/::notice::/'
+          echo "::notice::=== exit: ${PIPESTATUS[0]} ==="
+          echo "::notice::=== Generated files ==="
+          find "$OUT" -type f | sed 's/^/::notice::/'
           for f in $(find "$OUT" -type f -name "*.kt"); do
             echo "::notice::===== $f ====="
-            head -80 "$f" | sed 's/^/::notice::/'
+            head -60 "$f" | sed 's/^/::notice::/'
           done
 
       - name: Install generated Kotlin bindings
