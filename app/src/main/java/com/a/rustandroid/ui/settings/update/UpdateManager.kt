@@ -10,17 +10,72 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * 自动更新管理器：检查 GitHub Releases 最新版本 -> 对比版本 -> 下载 APK -> 调起安装。
  * 对接发布流程：tag 触发的 Release 会附带 APK 资产。
+ *
+ * 国内网络下 api.github.com / github.com 直连不稳定，因此检查与下载都走国内加速镜像：
+ * 按优先级逐个尝试，任一节点失败自动换下一个，全部失败才回退 GitHub 直连。
  */
 class UpdateManager(
     private val context: Context,
     private val repoOwner: String = "msforest",
     private val repoName: String = "rust-a",
 ) {
-    private val client = OkHttpClient()
+    companion object {
+        private const val GITHUB_API = "https://api.github.com"
+
+        /** 国内加速镜像，按顺序尝试。修改这里即可更换/增减节点。 */
+        private val MIRRORS = listOf(
+            "https://gh-proxy.com",
+            "https://ghfast.top",
+            "https://ghproxy.net",
+        )
+
+        /** 空串表示不走镜像，直连 GitHub（最终回退） */
+        private const val DIRECT = ""
+
+        /** 镜像用法：<mirror>/<原始完整 URL> */
+        private fun proxied(mirror: String, url: String): String =
+            if (mirror.isEmpty()) url else "$mirror/$url"
+    }
+
+    /** 检查版本用较短超时，避免挂掉的镜像拖慢检查 */
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    /** 下载 APK 用宽松超时 */
+    private val downloadClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.MINUTES)
+        .build()
+
+    /** 最近一次成功的镜像，后续请求优先复用 */
+    @Volatile
+    private var preferredMirror: String? = null
+
+    /** APK 本质是 ZIP，以 "PK" 开头；防止代理返回 HTML 错误页被当成安装包 */
+    private fun isApk(file: File): Boolean = try {
+        file.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun mirrorCandidates(): List<String> {
+        val preferred = preferredMirror
+        val ordered = if (preferred == null) {
+            MIRRORS
+        } else {
+            listOf(preferred) + MIRRORS.filter { it != preferred }
+        }
+        return ordered + DIRECT
+    }
 
     data class ReleaseInfo(
         val tag: String,
@@ -30,41 +85,56 @@ class UpdateManager(
         val publishedAt: String,
     )
 
-    /** 查询最新 Release */
+    /** 查询最新 Release（经国内加速镜像，失败自动切换节点） */
     suspend fun checkLatest(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
-        try {
-            val url = "https://api.github.com/repos/$repoOwner/$repoName/releases/latest"
-            val req = Request.Builder()
-                .url(url)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "RustAndroid-Updater")
-                .build()
-            val resp = client.newCall(req).execute()
-            if (!resp.isSuccessful) {
-                return@withContext Result.failure(Exception("检查更新失败: HTTP ${resp.code}"))
-            }
-            val body = resp.body?.string() ?: return@withContext Result.failure(Exception("响应为空"))
-            val json = org.json.JSONObject(body)
-            val tag = json.optString("tag_name", "")
-            val assets = json.optJSONArray("assets") ?: JSONArray()
-            var apkUrl: String? = null
-            for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                if (a.optString("name", "").endsWith(".apk")) {
-                    apkUrl = a.optString("browser_download_url")
-                    break
+        val origin = "$GITHUB_API/repos/$repoOwner/$repoName/releases/latest"
+        var lastError: Exception? = null
+        for (mirror in mirrorCandidates()) {
+            try {
+                val req = Request.Builder()
+                    .url(proxied(mirror, origin))
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "RustAndroid-Updater")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastError = Exception("检查更新失败: HTTP ${resp.code}")
+                        return@use
+                    }
+                    val body = resp.body?.string()
+                    if (body.isNullOrBlank()) {
+                        lastError = Exception("响应为空")
+                        return@use
+                    }
+                    val json = org.json.JSONObject(body)
+                    val tag = json.optString("tag_name", "")
+                    if (tag.isBlank()) {
+                        lastError = Exception("响应缺少 tag_name")
+                        return@use
+                    }
+                    val assets = json.optJSONArray("assets") ?: JSONArray()
+                    var apkUrl: String? = null
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        if (a.optString("name", "").endsWith(".apk")) {
+                            apkUrl = a.optString("browser_download_url")
+                            break
+                        }
+                    }
+                    preferredMirror = mirror
+                    return@withContext Result.success(ReleaseInfo(
+                        tag = tag,
+                        version = tag.removePrefix("v"),
+                        downloadUrl = apkUrl,
+                        notes = json.optString("body", ""),
+                        publishedAt = json.optString("published_at", ""),
+                    ))
                 }
+            } catch (e: Exception) {
+                lastError = e
             }
-            Result.success(ReleaseInfo(
-                tag = tag,
-                version = tag.removePrefix("v"),
-                downloadUrl = apkUrl,
-                notes = json.optString("body", ""),
-                publishedAt = json.optString("published_at", ""),
-            ))
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+        Result.failure(lastError ?: Exception("检查更新失败"))
     }
 
     /** 版本比较：远端是否比当前新。简单语义化比较（major.minor.patch） */
@@ -83,36 +153,62 @@ class UpdateManager(
         return a * 10000 + b * 100 + c
     }
 
-    /** 下载 APK 到私有目录，返回本地文件 */
+    /** 下载 APK 到私有目录，返回本地文件（经国内加速镜像，失败自动切换节点） */
     suspend fun downloadApk(
         url: String,
         fileName: String,
         onProgress: (percent: Int) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
-        try {
-            val req = Request.Builder().url(url).build()
-            val resp = client.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext Result.failure(Exception("下载失败: HTTP ${resp.code}"))
-            val body = resp.body ?: return@withContext Result.failure(Exception("下载内容为空"))
-            val total = body.contentLength()
-            val dir = File(context.filesDir, "updates").apply { if (!exists()) mkdirs() }
-            val file = File(dir, fileName)
-            body.byteStream().use { input ->
-                file.outputStream().use { output ->
-                    val buf = ByteArray(8192)
-                    var read: Int
-                    var downloaded = 0L
-                    while (input.read(buf).also { read = it } != -1) {
-                        output.write(buf, 0, read)
-                        downloaded += read
-                        if (total > 0) onProgress((downloaded * 100 / total).toInt())
+        val dir = File(context.filesDir, "updates").apply { if (!exists()) mkdirs() }
+        val target = File(dir, fileName)
+        val tmp = File(dir, "$fileName.part")
+        var lastError: Exception? = null
+        for (mirror in mirrorCandidates()) {
+            try {
+                val req = Request.Builder().url(proxied(mirror, url)).build()
+                downloadClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastError = Exception("下载失败: HTTP ${resp.code}")
+                        return@use
                     }
+                    val body = resp.body
+                    if (body == null) {
+                        lastError = Exception("下载内容为空")
+                        return@use
+                    }
+                    val total = body.contentLength()
+                    tmp.delete()
+                    body.byteStream().use { input ->
+                        tmp.outputStream().use { output ->
+                            val buf = ByteArray(8192)
+                            var read: Int
+                            var downloaded = 0L
+                            while (input.read(buf).also { read = it } != -1) {
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                if (total > 0) onProgress((downloaded * 100 / total).toInt())
+                            }
+                        }
+                    }
+                    if (!isApk(tmp)) {
+                        lastError = Exception("节点返回了非 APK 内容")
+                        tmp.delete()
+                        return@use
+                    }
+                    target.delete()
+                    if (tmp.renameTo(target)) {
+                        preferredMirror = mirror
+                        return@withContext Result.success(target)
+                    }
+                    lastError = Exception("写入文件失败")
                 }
+            } catch (e: Exception) {
+                lastError = e
+                tmp.delete()
             }
-            Result.success(file)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+        tmp.delete()
+        Result.failure(Exception("下载失败（已尝试 ${MIRRORS.size} 个加速节点）: ${lastError?.message}"))
     }
 
     /** 调起系统安装器（需 REQUEST_INSTALL_PACKAGES 权限 + 用户授权） */
