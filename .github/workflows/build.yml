@@ -118,7 +118,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          mkdir -p app/keystore
           echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.jks
+          keytool -list -keystore app/keystore/release.jks -storepass "$KEYSTORE_PASSWORD" > /dev/null
           cat > keystore.properties <<EOF
           storeFile=app/keystore/release.jks
           storePassword=$KEYSTORE_PASSWORD
