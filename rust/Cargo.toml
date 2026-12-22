@@ -43,6 +43,7 @@ encoding_rs = "0.8"
 [profile.release]
 opt-level = "z"
 lto = true
-strip = true
+# 不能 strip：uniffi-bindgen 需要从 .so 读取导出元数据符号来生成 Kotlin 绑定
+strip = false
 codegen-units = 1
 panic = "abort"

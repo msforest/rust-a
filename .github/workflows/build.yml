@@ -81,8 +81,11 @@ jobs:
           cargo run --bin uniffi-bindgen -- generate \
             --library target/aarch64-linux-android/release/librustandroid.so \
             --language kotlin \
-            --out-dir "$OUT" 2>&1 | tee "$RUNNER_TEMP/bindgen.log" | sed 's/^/::notice::/'
-          echo "::notice::=== exit: ${PIPESTATUS[0]} ==="
+            --out-dir "$OUT" > "$RUNNER_TEMP/bindgen.log" 2>&1
+          RC=$?
+          echo "::notice::=== bindgen exit: $RC ==="
+          echo "::notice::=== bindgen log tail ==="
+          tail -40 "$RUNNER_TEMP/bindgen.log" | sed 's/^/::notice::/'
           echo "::notice::=== Generated files ==="
           find "$OUT" -type f | sed 's/^/::notice::/'
           for f in $(find "$OUT" -type f -name "*.kt"); do
