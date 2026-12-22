@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Create Release 需要写仓库内容（默认 token 为只读，会导致 generate notes 403）
+permissions:
+  contents: write
+
 env:
   ANDROID_NDK_VERSION: 26.1.10909125
   KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -170,4 +174,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.apk.outputs.path }}
-          generate_release_notes: true
+          body: |
+            ## v1.1.0 更新
+            - 新增「板块龙头」底部菜单（三步漏斗选股）
+            - 返回按钮改为左箭头，支持安卓系统返回键逐级回退
+            - 自动更新走国内加速镜像，失败回退直连
+            - 两市成交额口径修正为上证指数 + 深证成指
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
