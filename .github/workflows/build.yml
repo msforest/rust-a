@@ -107,12 +107,14 @@ jobs:
         if: failure()
         run: |
           if [ -f "$GITHUB_WORKSPACE/gradle_build.log" ]; then
-            sed 's/\x1b\[[0-9;]*m//g' "$GITHUB_WORKSPACE/gradle_build.log" \
+            CLEAN=$(sed 's/\x1b\[[0-9;]*m//g' "$GITHUB_WORKSPACE/gradle_build.log")
+            echo "$CLEAN" \
+              | grep -E "^e: |e: file:|Unresolved reference|^error:|is not .*here|None of the following" \
+              | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            echo "$CLEAN" \
               | awk '/What went wrong:/{f=1} f' \
               | grep -vE "Run with --|^$" \
-              | head -60 | while IFS= read -r line; do
-                echo "::error::$line"
-              done
+              | head -40 | while IFS= read -r line; do echo "::error::$line"; done
           fi
 
       - name: Locate APK
