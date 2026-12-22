@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot(container: AppContainer) {
     var tab by remember { mutableIntStateOf(1) } // 默认今日复盘

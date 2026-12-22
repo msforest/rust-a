@@ -40,8 +40,8 @@ fun ReviewScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = { TopAppBar(title = { Text("今日复盘") }) },
         floatingActionButton = {
-            FloatingActionButton(onClick = { vm.generate() }, enabled = !isGenerating) {
-                Text("生成")
+            FloatingActionButton(onClick = { vm.generate() }) {
+                Text(if (isGenerating) "生成中" else "生成")
             }
         }
     ) { padding ->

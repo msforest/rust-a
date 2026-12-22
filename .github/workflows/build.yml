@@ -76,7 +76,19 @@ jobs:
           cargo run --bin uniffi-bindgen -- generate \
             --library target/aarch64-linux-android/release/librustandroid.so \
             --language kotlin \
+            --config uniffi.toml \
             --out-dir ../app/src/main/java/com/a/rustandroid/bridge
+
+      - name: Diagnose generated Kotlin bindings
+        if: always()
+        working-directory: rust
+        run: |
+          for f in $(find ../app/src/main/java/com/a/rustandroid/bridge -name "*.kt" -type f 2>/dev/null); do
+            echo "::warning::FILE $f"
+            grep -E "^package |fun core|interface ReportProgress|fun onProgress" "$f" | head -30 | while IFS= read -r line; do
+              echo "::warning::$line"
+            done
+          done
 
       - name: Restore signing keystore
         if: env.KEYSTORE_BASE64 != ''
