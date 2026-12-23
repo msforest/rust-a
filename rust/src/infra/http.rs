@@ -4,7 +4,8 @@ use crate::infra::ratelimit::RateLimiter;
 use reqwest::Client;
 use std::sync::Arc;
 
-/// HTTP 客户端封装：复用连接、统一 UA/Referer、东财节流。
+/// HTTP 客户端封装：复用连接、按请求显式设置 UA/Referer、东财节流。
+/// 不在 ClientBuilder 上设默认 UA：reqwest::header() 是 append，叠加自定义 UA 会出现双 UA 头。
 pub struct HttpClient {
     client: Client,
     /// 东财专用节流器（1s 间隔），其它源不节流
@@ -15,7 +16,6 @@ impl HttpClient {
     pub fn new() -> AppResult<Self> {
         let client = Client::builder()
             .timeout(std::time::Duration::from_secs(config::HTTP_TIMEOUT_SECS))
-            .user_agent(config::UA)
             .build()
             .map_err(|e| AppError::Http(e.to_string()))?;
         Ok(Self {
@@ -30,7 +30,17 @@ impl HttpClient {
         url: &str,
         referer: Option<&str>,
     ) -> AppResult<String> {
-        let mut req = self.client.get(url);
+        self.get_text_with_ua(url, referer, config::UA).await
+    }
+
+    /// 自定义 UA 的 GET（财联社等按 UA 区分 Web/App 的站点使用）
+    pub async fn get_text_with_ua(
+        &self,
+        url: &str,
+        referer: Option<&str>,
+        ua: &str,
+    ) -> AppResult<String> {
+        let mut req = self.client.get(url).header("User-Agent", ua);
         if let Some(r) = referer {
             req = req.header("Referer", r);
         }
@@ -47,7 +57,20 @@ impl HttpClient {
 
     /// 腾讯行情接口返回 GBK 编码，需单独解码
     pub async fn get_gbk(&self, url: &str) -> AppResult<String> {
-        let resp = self.client.get(url).send().await?;
+        self.get_gbk_with_referer(url, None).await
+    }
+
+    /// 带 Referer 的 GBK 接口（新浪 hq.sinajs.cn 等）
+    pub async fn get_gbk_with_referer(
+        &self,
+        url: &str,
+        referer: Option<&str>,
+    ) -> AppResult<String> {
+        let mut req = self.client.get(url).header("User-Agent", config::UA);
+        if let Some(r) = referer {
+            req = req.header("Referer", r);
+        }
+        let resp = req.send().await?;
         let bytes = resp.bytes().await.map_err(|e| AppError::Http(e.to_string()))?;
         let (decoded, _, _) = encoding_rs::GBK.decode(&bytes);
         Ok(decoded.into_owned())
@@ -68,6 +91,7 @@ impl HttpClient {
                     .client
                     .get(url)
                     .query(&params)
+                    .header("User-Agent", config::UA)
                     .header("Referer", referer)
                     .send()
                     .await?;

@@ -6,7 +6,7 @@ use crate::error::{AppError, AppResult};
 use crate::infra::http::HttpClient;
 use serde_json::Value;
 
-fn sf(v: Option<&Value>) -> f64 {
+pub(crate) fn sf(v: Option<&Value>) -> f64 {
     match v {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
         Some(Value::String(s)) => s.trim().parse().unwrap_or(0.0),
@@ -14,7 +14,7 @@ fn sf(v: Option<&Value>) -> f64 {
     }
 }
 
-fn ss(v: Option<&Value>) -> String {
+pub(crate) fn ss(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -23,7 +23,7 @@ fn ss(v: Option<&Value>) -> String {
 }
 
 /// 可空数值：'-'/''/缺失 -> None，否则 Some(f64)
-fn so(v: Option<&Value>) -> Option<f64> {
+pub(crate) fn so(v: Option<&Value>) -> Option<f64> {
     match v {
         Some(Value::Number(n)) => n.as_f64(),
         Some(Value::String(s)) => {
@@ -276,7 +276,7 @@ pub async fn dragon_tiger(http: &HttpClient, date: &str) -> AppResult<Vec<Dragon
 }
 
 /// 通用 datacenter 查询
-async fn datacenter(
+pub(crate) async fn datacenter(
     http: &HttpClient,
     report: &str,
     filter: &str,

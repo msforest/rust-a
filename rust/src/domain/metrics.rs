@@ -92,6 +92,20 @@ pub fn next_trade_date(date: &str) -> String {
     }
 }
 
+/// 上一个交易日（简化：只跳周末，最多回溯 14 天）
+pub fn prev_trade_date(date: &str) -> String {
+    use chrono::{Datelike, Duration, NaiveDate};
+    if let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        for i in 1..=14 {
+            let cand = d - Duration::days(i);
+            if cand.weekday().num_days_from_monday() < 5 {
+                return cand.format("%Y-%m-%d").to_string();
+            }
+        }
+    }
+    date.to_string()
+}
+
 /// 格式化金额（元 -> 亿元字符串）
 pub fn fmt_yi(yuan: f64) -> String {
     format!("{:.2}亿", yuan / 1e8)
@@ -118,5 +132,13 @@ mod tests {
         assert_eq!(next_trade_date("2026-12-21"), "2026-12-22");
         // 周五 -> 周一
         assert_eq!(next_trade_date("2026-12-25"), "2026-12-28");
+    }
+
+    #[test]
+    fn test_prev_trade_date() {
+        // 周一 -> 上周五
+        assert_eq!(prev_trade_date("2026-12-21"), "2026-12-18");
+        // 周二 -> 周一
+        assert_eq!(prev_trade_date("2026-12-22"), "2026-12-21");
     }
 }

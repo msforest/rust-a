@@ -1,0 +1,59 @@
+package com.a.rustandroid.ui.tailbuy
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.a.rustandroid.bridge.RustBridge
+import com.a.rustandroid.data.repository.TailBuyRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+class TailBuyViewModel(private val repo: TailBuyRepository) : ViewModel() {
+
+    private val _dates = MutableStateFlow<List<String>>(emptyList())
+    val dates: StateFlow<List<String>> = _dates
+
+    private val _isGenerating = MutableStateFlow(false)
+    val isGenerating: StateFlow<Boolean> = _isGenerating
+
+    private val _progress = MutableStateFlow(0 to "")
+    val progress: StateFlow<Pair<Int, String>> = _progress
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+
+    init { refresh() }
+
+    fun refresh() { _dates.value = repo.listDates() }
+
+    fun generate() {
+        if (_isGenerating.value) return
+        viewModelScope.launch {
+            _isGenerating.value = true
+            _progress.value = 0 to "准备中..."
+            _message.value = null
+            try {
+                val date = RustBridge.today()
+                repo.generate(date) { percent, msg -> _progress.value = percent to msg }
+                _message.value = "尾盘买入报告已生成"
+                refresh()
+            } catch (e: Exception) {
+                _message.value = "生成失败：${e.message}"
+            } finally {
+                _isGenerating.value = false
+            }
+        }
+    }
+
+    fun consumeMessage() { _message.value = null }
+
+    companion object {
+        fun factory(repo: TailBuyRepository) = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return TailBuyViewModel(repo) as T
+            }
+        }
+    }
+}

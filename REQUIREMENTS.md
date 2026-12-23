@@ -54,8 +54,8 @@
 
 1. **今日复盘**（本期实现）：点「生成」按钮 → 拉取行情数据 → 生成当日复盘 Markdown → 存本地 → 列表按日期展示 → 点卡片进详情
 2. **板块龙头**（本期实现）：移植 `py/fund_sector_leader.py`，通过三步漏斗（资金共识 → 板块打分 → 龙头锁定）→ 生成板块龙头 Markdown → 存本地 → 列表展示 → 点卡片进详情
-3. **今日早盘**（占位）：同结构，暂不做
-4. **尾盘买入**（占位）：同结构，暂不做
+3. **今日早盘**（已实现）：移植 `py/daily_morning_review.py`，隔夜外盘 + 昨日 A 股回顾 + 今日事件提醒 + 隔夜要闻 + 今日关注
+4. **尾盘买入**（已实现）：移植 `py/tail_market_buy.py`，大盘一票否决 + 雷区剔除 + L1 硬筛 + Step4 尾盘强度确认 + 次日 T+1 纪律
 
 ### 3.2 用户操作流程
 
@@ -80,14 +80,16 @@
   - `core_generate_report(date, on_progress)`：生成复盘报告并返回 Markdown 文本
   - `core_generate_sector_leaders(date, on_progress)`：生成板块龙头报告
   - `core_sector_leader_filename(date)`：板块龙头存档文件名
+  - `core_generate_morning(date, on_progress)` / `core_morning_filename(date)`：今日早盘报告
+  - `core_generate_tail_buy(date, on_progress)` / `core_tail_buy_filename(date)`：尾盘买入报告
 
 ### 3.4 Kotlin 承担的范围
 
-- 4 个底部菜单导航（今日复盘、板块龙头可用，早盘/尾盘两个占位）
+- 4 个底部菜单导航（今日早盘 / 今日复盘 / 板块龙头 / 尾盘买入均可用）
 - 卡片列表（按日期倒序，展示报告标题/日期/摘要）
 - 生成按钮 + 后台调用 Rust（协程 + 进度提示）
 - 详情页 WebView 渲染 Markdown（`DetailScreen` 改为通用 `title + markdown + onBack`）
-- 本地文件存储（ReportStore / SectorLeaderStore，报告落 App 私有目录）、列表索引维护
+- 本地文件存储（ReportStore / SectorLeaderStore / ReportFileStore，报告落 App 私有目录）、列表索引维护
 - 设置页自动更新（国内加速镜像）
 
 ### 3.5 外部依赖
@@ -115,8 +117,8 @@
 
 1. 需要请求网络接口（行情数据源）
 2. 需要处理 A 股数据（指数、板块、概念、涨停池、龙虎榜、资金流等）
-3. 先实现每日复盘与板块龙头，早盘/尾盘两个菜单占位；全局入口三个模块占位
-4. 根据 `py/daily_stock_review.py`、`py/fund_sector_leader.py` 转成 Rust（参考实现，非逐行照搬）
+3. 四个菜单均已实现（复盘/板块龙头/早盘/尾盘买入）；全局入口三个模块仍为占位
+4. 根据 `py/daily_stock_review.py`、`py/fund_sector_leader.py`、`py/daily_morning_review.py`、`py/tail_market_buy.py` 转成 Rust（参考实现，非逐行照搬）
 5. **砍掉持仓分析**（原脚本第四章依赖外部台账，本期不做）；但保留台账录入入口
 6. 数据源接口可能失效，保留降级逻辑，失效后续修；配置入口为后续可视化改数据源预留
 7. 报告含免责声明（脚本已有，保留）
@@ -426,7 +428,7 @@ rust-android/
 - [ ] GitHub Actions 打 tag 发布 Release（待打 `v*` tag 触发）
 - [ ] APK 可安装到 arm64-v8a 设备并正常运行（待真机验收）
 - [x] 签名密钥未泄露到仓库中（Secrets 注入）
-- [x] 早盘 / 尾盘两个菜单占位但不崩溃
+- [x] 早盘 / 尾盘两个菜单可生成报告、本地存档、列表与详情展示
 - [x] 全局入口可进入设置页，三个占位模块（更新/配置/台账）可打开但不崩溃
 
 ---

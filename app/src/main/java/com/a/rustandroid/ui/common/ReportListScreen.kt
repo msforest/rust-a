@@ -1,0 +1,96 @@
+package com.a.rustandroid.ui.common
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+/** 通用报告列表页：生成按钮 + 进度提示 + 历史报告卡片（早盘 / 尾盘买入等共用）。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReportListScreen(
+    title: String,
+    emptyHint: String,
+    dates: List<String>,
+    isGenerating: Boolean,
+    progress: Pair<Int, String>,
+    message: String?,
+    summary: (String) -> String,
+    onGenerate: () -> Unit,
+    onOpenDetail: (String) -> Unit,
+    onConsumeMessage: () -> Unit,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        message?.let {
+            snackbarHostState.showSnackbar(it)
+            onConsumeMessage()
+        }
+    }
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = { TopAppBar(title = { Text(title) }) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = onGenerate) {
+                Text(if (isGenerating) "生成中" else "生成")
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+            if (dates.isEmpty()) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("暂无${title}报告", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(emptyHint, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 80.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(dates, key = { it }) { date ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable(onClick = { onOpenDetail(date) }),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(date, style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(6.dp))
+                                Text(summary(date), style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isGenerating) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center)
+                        .fillMaxWidth(0.8f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(progress = { progress.first / 100f })
+                    Spacer(Modifier.height(12.dp))
+                    Text("${progress.first}%  ${progress.second}",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}

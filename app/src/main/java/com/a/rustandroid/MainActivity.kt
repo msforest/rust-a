@@ -15,10 +15,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.a.rustandroid.di.AppContainer
 import com.a.rustandroid.ui.detail.DetailScreen
-import com.a.rustandroid.ui.placeholder.PlaceholderScreen
+import com.a.rustandroid.ui.morning.MorningScreen
 import com.a.rustandroid.ui.review.ReviewScreen
 import com.a.rustandroid.ui.sectorleader.SectorLeaderScreen
 import com.a.rustandroid.ui.settings.SettingsScreen
+import com.a.rustandroid.ui.tailbuy.TailBuyScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,7 +34,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppRoot(container: AppContainer) {
     var tab by remember { mutableIntStateOf(1) } // 默认今日复盘
-    // 详情页：kind = review / sector
+    // 详情页：kind = review / sector / morning / tail
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -52,12 +53,18 @@ fun AppRoot(container: AppContainer) {
         Surface(modifier = Modifier.fillMaxSize()) {
             if (detail != null) {
                 val (kind, date) = detail!!
-                val markdown = if (kind == "sector") {
-                    container.sectorLeaderStore.load(date) ?: "# 报告加载失败"
-                } else {
-                    container.reportStore.load(date) ?: "# 报告加载失败"
+                val markdown = when (kind) {
+                    "sector" -> container.sectorLeaderStore.load(date)
+                    "morning" -> container.morningStore.load(date)
+                    "tail" -> container.tailBuyStore.load(date)
+                    else -> container.reportStore.load(date)
+                } ?: "# 报告加载失败"
+                val title = when (kind) {
+                    "sector" -> "$date 板块龙头"
+                    "morning" -> "$date 今日早盘"
+                    "tail" -> "$date 尾盘买入"
+                    else -> "$date 复盘"
                 }
-                val title = if (kind == "sector") "$date 板块龙头" else "$date 复盘"
                 DetailScreen(
                     title = title,
                     markdown = markdown,
@@ -92,10 +99,10 @@ fun AppRoot(container: AppContainer) {
                 ) { padding ->
                     Box(modifier = Modifier.padding(padding)) {
                         when (tab) {
-                            0 -> PlaceholderScreen("今日早盘")
+                            0 -> MorningScreen(container, onOpenDetail = { detail = "morning" to it })
                             1 -> ReviewScreen(container, onOpenDetail = { detail = "review" to it })
                             2 -> SectorLeaderScreen(container, onOpenDetail = { detail = "sector" to it })
-                            3 -> PlaceholderScreen("尾盘买入")
+                            3 -> TailBuyScreen(container, onOpenDetail = { detail = "tail" to it })
                         }
                     }
                 }

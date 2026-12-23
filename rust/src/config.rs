@@ -4,6 +4,11 @@
 pub const UA: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
+/// 财联社 Web 接口要求桌面 UA：移动端 UA 会被 302 重定向到 s.cls.cn/openapp/open.html，
+/// 返回 HTML 而非 JSON，导致「催化参考」章节常年显示获取失败。
+pub const DESKTOP_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
+    (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
 /// 东财请求最小间隔（秒），防封；对应 Python EM_MIN_INTERVAL=1.0
 pub const EM_MIN_INTERVAL_MS: u64 = 1000;
 

@@ -79,6 +79,46 @@ pub async fn core_generate_sector_leaders(
     service::sector_leader_service::generate(&ds, &date, &cb).await
 }
 
+/// 生成今日早盘报告文件名
+#[uniffi::export]
+pub fn core_morning_filename(date: String) -> String {
+    let d = normalize_date(&date);
+    format!("{}-早盘.md", d)
+}
+
+/// 生成今日早盘报告（隔夜外盘 + 昨日回顾 + 今日事件 + 隔夜要闻，含进度回调）。
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn core_generate_morning(
+    date: String,
+    progress: Box<dyn ReportProgress>,
+) -> Result<String, error::AppError> {
+    let date = normalize_date(&date);
+    validate_date(&date)?;
+    let ds = datasource::DataSources::new()?;
+    let cb = ProgressBridge { inner: progress };
+    service::morning_service::generate(&ds, &date, &cb).await
+}
+
+/// 生成尾盘买入报告文件名
+#[uniffi::export]
+pub fn core_tail_buy_filename(date: String) -> String {
+    let d = normalize_date(&date);
+    format!("{}-尾盘.md", d)
+}
+
+/// 生成尾盘买入候选报告（大盘过滤 + 雷区 + L1 + Step4，含进度回调）。
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn core_generate_tail_buy(
+    date: String,
+    progress: Box<dyn ReportProgress>,
+) -> Result<String, error::AppError> {
+    let date = normalize_date(&date);
+    validate_date(&date)?;
+    let ds = datasource::DataSources::new()?;
+    let cb = ProgressBridge { inner: progress };
+    service::tail_service::generate(&ds, &date, &cb).await
+}
+
 fn normalize_date(date: &str) -> String {
     if date.trim().is_empty() {
         Local::now().format("%Y-%m-%d").to_string()
