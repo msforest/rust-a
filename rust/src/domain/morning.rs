@@ -56,9 +56,29 @@ pub struct MorningData {
     pub xwlb: Option<(String, Vec<String>)>,
 }
 
+/// 千分位数字格式化（Rust 原生 format! 不支持 Python 的 `{:,}`）
+fn fmt_num(v: f64, decimals: usize, plus: bool) -> String {
+    let neg = v < 0.0;
+    let s = format!("{:.*}", decimals, v.abs());
+    let (int_part, dec_part) = match s.split_once('.') {
+        Some((i, d)) => (i, Some(d)),
+        None => (s.as_str(), None),
+    };
+    let grouped: String = int_part.chars().rev().enumerate().fold(String::new(), |mut acc, (i, c)| {
+        if i > 0 && i % 3 == 0 { acc.push(','); }
+        acc.push(c);
+        acc
+    }).chars().rev().collect();
+    let mut out = String::new();
+    if neg { out.push('-'); } else if plus && v > 0.0 { out.push('+'); }
+    out.push_str(&grouped);
+    if let Some(d) = dec_part { out.push('.'); out.push_str(d); }
+    out
+}
+
 fn fmt_opt(v: Option<f64>, suffix: &str) -> String {
     match v {
-        Some(x) => format!("{:,.2}{}", x, suffix),
+        Some(x) => format!("{}{}", fmt_num(x, 2, false), suffix),
         None => "—".to_string(),
     }
 }
@@ -140,8 +160,9 @@ pub fn render(data: &MorningData) -> String {
     l.push("|------|------|--------|--------|----------|".to_string());
     for (_, q) in &data.us {
         if q.price > 0.0 {
-            l.push(format!("| {} | {:,.2} | {:+,.2} | **{}** | {} |",
-                q.name, q.price, q.change_amt, fmt_pct(q.change_pct), q.time));
+            l.push(format!("| {} | {} | {} | **{}** | {} |",
+                q.name, fmt_num(q.price, 2, false), fmt_num(q.change_amt, 2, true),
+                fmt_pct(q.change_pct), q.time));
         } else {
             l.push("| — | — | — | — | — |".to_string());
         }
@@ -155,8 +176,8 @@ pub fn render(data: &MorningData) -> String {
     let has_overseas = data.overseas.iter().any(|o| o.last.is_some());
     for o in &data.overseas {
         if let Some(last) = o.last {
-            l.push(format!("| {} | {:,.2} | {} | **{}** | {} |",
-                o.label, last,
+            l.push(format!("| {} | {} | {} | **{}** | {} |",
+                o.label, fmt_num(last, 2, false),
                 fmt_opt(o.chg, ""),
                 o.chg_pct.map(fmt_pct).unwrap_or_else(|| "—".into()),
                 o.time));
@@ -175,8 +196,8 @@ pub fn render(data: &MorningData) -> String {
     if has_futures {
         for r in &data.futures {
             if let Some(last) = r.last {
-                l.push(format!("| {} | {:,.2} | **{}** | {} |",
-                    r.label, last, r.chg_pct.map(fmt_pct).unwrap_or_else(|| "—".into()), r.time));
+                l.push(format!("| {} | {} | **{}** | {} |",
+                    r.label, fmt_num(last, 2, false), r.chg_pct.map(fmt_pct).unwrap_or_else(|| "—".into()), r.time));
             } else {
                 l.push(format!("| {} | — | — | — |", r.label));
             }
@@ -203,16 +224,17 @@ pub fn render(data: &MorningData) -> String {
         if (q.name.contains("上证") || q.name.contains("深证")) && amount.is_some() {
             idx_turnover += amount.unwrap_or(0.0);
         }
-        l.push(format!("| {} | {:,.2} | **{}** | {:+,.2} | {} |",
-            q.name, q.price, fmt_pct(q.change_pct), q.change_amt,
-            amount.map(|v| format!("{:,.0}", v)).unwrap_or_else(|| "—".into())));
+        l.push(format!("| {} | {} | **{}** | {} | {} |",
+            q.name, fmt_num(q.price, 2, false), fmt_pct(q.change_pct),
+            fmt_num(q.change_amt, 2, true),
+            amount.map(|v| fmt_num(v, 0, false)).unwrap_or_else(|| "—".into())));
     }
     if data.cn_indices.is_empty() {
         l.push(String::new());
         l.push("*指数数据获取失败。*".to_string());
     } else if idx_turnover > 0.0 {
         l.push(String::new());
-        let mut line = format!("**两市成交额（上证+深证，最新收盘）**: {:,.0} 亿元", idx_turnover);
+        let mut line = format!("**两市成交额（上证+深证，最新收盘）**: {} 亿元", fmt_num(idx_turnover, 0, false));
         if let Some(r) = data.volume_ratio {
             let label = if r >= 1.3 { "放量" } else if r <= 0.8 { "缩量" } else { "平量" };
             line.push_str(&format!(" | **量能温度 {}x（5日均量口径，{}）**", r, label));
@@ -317,8 +339,9 @@ pub fn render(data: &MorningData) -> String {
         l.push("| 代码 | 名称 | 涨跌幅 | 净买入(万) | 上榜原因 |".to_string());
         l.push("|------|------|--------|------------|----------|".to_string());
         for row in data.dragon_tiger.iter().take(10) {
-            l.push(format!("| {} | {} | {} | {:,.1} | {} |",
-                row.code, row.name, fmt_pct(row.change_pct), row.net_buy_wan, clip(&row.reason, 30)));
+            l.push(format!("| {} | {} | {} | {} | {} |",
+                row.code, row.name, fmt_pct(row.change_pct),
+                fmt_num(row.net_buy_wan, 1, false), clip(&row.reason, 30)));
         }
     }
 
