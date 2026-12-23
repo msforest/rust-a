@@ -97,7 +97,7 @@
 - [x] 网络请求（拉取行情数据；报告内容不上传）
 - [x] 本地文件存储（报告落 App 私有目录）
 - [ ] 设备权限（相机、定位、存储等）—— 不需要；私有目录无需权限
-- [x] Markdown 渲染库（WebView + marked.js）
+- [x] Markdown 渲染（Kotlin 侧 MarkdownRenderer + WebView 静态展示，无 JS 执行）
 - [x] JNA AAR（uniffi Kotlin 绑定的 JNI 运行时依赖）
 - [ ] 第三方 SDK —— 无
 
@@ -197,7 +197,7 @@
 | 正则 | regex | 文本提取 |
 | 日期时间 | chrono | 交易日计算、日期格式化 |
 | 接口签名 | md-5 + sha1 + hex | 财联社快讯 md5(sha1(qs)) |
-| Markdown 渲染 | WebView + marked.js | App 内渲染报告 |
+| Markdown 渲染 | Kotlin MarkdownRenderer + WebView | App 内渲染报告（无 JS 执行） |
 | Android Gradle Plugin | 8.x | 需与 Gradle 版本匹配 |
 | Kotlin | 1.9.25 | 匹配 Compose Compiler 1.5.15 |
 | UI 框架 | Jetpack Compose | 现代声明式 UI |
@@ -318,7 +318,7 @@ rust-android/
 │   │   │   │   └── local/             # 本地存储 ReportStore / SectorLeaderStore / ConfigStore / LedgerStore
 │   │   │   └── bridge/                # 封装 uniffi 调用（防腐层）
 │   │   │       └── RustBridge.kt
-│   │   ├── assets/marked.min.js       # Markdown 渲染（WebView）
+│   │   ├── ui/detail/MarkdownRenderer.kt  # Markdown 渲染（Kotlin 侧）
 │   │   ├── jniLibs/arm64-v8a/         # Rust 编译产物 .so（CI 生成）
 │   │   └── AndroidManifest.xml
 │   ├── keystore/                      # 签名密钥（不提交到仓库）

@@ -237,7 +237,7 @@ pub fn render(data: &MorningData) -> String {
         let mut line = format!("**两市成交额（上证+深证，最新收盘）**: {} 亿元", fmt_num(idx_turnover, 0, false));
         if let Some(r) = data.volume_ratio {
             let label = if r >= 1.3 { "放量" } else if r <= 0.8 { "缩量" } else { "平量" };
-            line.push_str(&format!(" | **量能温度 {}x（5日均量口径，{}）**", r, label));
+            line.push_str(&format!(" · **量能温度 {}x（5日均量口径，{}）**", r, label));
         }
         l.push(line);
     }

@@ -8,11 +8,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 
-/** 报告详情页：WebView 渲染 Markdown。title 与 markdown 由调用方提供，复盘/板块龙头共用。 */
+/** 报告详情页：在 Kotlin 侧完成 Markdown → HTML 渲染后交由 WebView 展示，不执行页面脚本。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(title: String, markdown: String, onBack: () -> Unit) {
@@ -28,28 +29,27 @@ fun DetailScreen(title: String, markdown: String, onBack: () -> Unit) {
             }
         )
     }) { padding ->
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    webViewClient = WebViewClient()
-                }
-            },
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            update = { webView ->
-                webView.loadDataWithBaseURL(
-                    "file:///android_asset/", html, "text/html", "UTF-8", null
-                )
-            }
-        )
+        // 切换报告时强制重建 WebView，避免复用已卡死的渲染实例
+        key(title, markdown) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = false
+                        webViewClient = WebViewClient()
+                        loadDataWithBaseURL(
+                            "file:///android_asset/", html, "text/html", "UTF-8", null
+                        )
+                    }
+                },
+                modifier = Modifier.padding(padding).fillMaxSize(),
+            )
+        }
     }
 }
 
-/** 用 marked.js 把 Markdown 转成 HTML，套一层移动端样式 */
+/** 套一层移动端样式，正文由 MarkdownRenderer 直接生成 HTML。 */
 private fun buildHtml(markdown: String): String {
-    // 转义注入风险：marked 会处理，但先转义 </script> 防止脚本逃逸
-    val safe = markdown.replace("</script", "<\\/script")
-    val escapedMarkdown = org.json.JSONObject.quote(safe)
+    val body = MarkdownRenderer.render(markdown)
     return """
     <!DOCTYPE html>
     <html><head><meta charset="utf-8">
@@ -70,12 +70,7 @@ private fun buildHtml(markdown: String): String {
       code { background: #f5f5f5; padding: 1px 4px; border-radius: 3px; }
     </style>
     </head><body>
-    <div id="content"></div>
-    <script src="marked.min.js"></script>
-    <script>
-      var md = $escapedMarkdown;
-      document.getElementById('content').innerHTML = marked.parse(md);
-    </script>
+    $body
     </body></html>
     """.trimIndent()
 }
