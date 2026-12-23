@@ -12,6 +12,8 @@ class TailBuyRepository(private val store: ReportFileStore) {
 
     fun summary(date: String): String = store.summary(date)
 
+    fun delete(date: String): Boolean = store.delete(date)
+
     /** 生成并保存尾盘买入候选报告，进度通过回调实时上报。 */
     suspend fun generate(
         date: String,

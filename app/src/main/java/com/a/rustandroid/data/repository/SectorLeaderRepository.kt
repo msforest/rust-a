@@ -12,6 +12,8 @@ class SectorLeaderRepository(private val store: SectorLeaderStore) {
 
     fun summary(date: String): String = store.summary(date)
 
+    fun delete(date: String): Boolean = store.delete(date)
+
     /** 生成并保存板块龙头报告，进度通过回调实时上报。 */
     suspend fun generate(
         date: String,

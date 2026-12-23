@@ -29,6 +29,7 @@ fun MorningScreen(
         summary = { container.morningRepository.summary(it) },
         onGenerate = { vm.generate() },
         onOpenDetail = onOpenDetail,
+        onDelete = { vm.delete(it) },
         onConsumeMessage = { vm.consumeMessage() },
     )
 }

@@ -29,6 +29,7 @@ fun TailBuyScreen(
         summary = { container.tailBuyRepository.summary(it) },
         onGenerate = { vm.generate() },
         onOpenDetail = onOpenDetail,
+        onDelete = { vm.delete(it) },
         onConsumeMessage = { vm.consumeMessage() },
     )
 }

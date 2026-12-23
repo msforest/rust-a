@@ -52,6 +52,12 @@ class ReviewViewModel(private val repo: ReportRepository) : ViewModel() {
         }
     }
 
+    fun delete(date: String) {
+        val ok = repo.delete(date)
+        _message.value = if (ok) "已删除 $date 复盘报告" else "删除失败：$date"
+        refresh()
+    }
+
     fun consumeMessage() {
         _message.value = null
     }

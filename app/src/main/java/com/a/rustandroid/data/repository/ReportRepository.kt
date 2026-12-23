@@ -12,6 +12,8 @@ class ReportRepository(private val store: ReportStore) {
 
     fun summary(date: String): String = store.summary(date)
 
+    fun delete(date: String): Boolean = store.delete(date)
+
     /**
      * 生成并保存报告。进度通过 onProgress 回调实时上报，返回保存的日期。
      */

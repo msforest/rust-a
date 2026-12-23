@@ -12,6 +12,8 @@ class MorningRepository(private val store: ReportFileStore) {
 
     fun summary(date: String): String = store.summary(date)
 
+    fun delete(date: String): Boolean = store.delete(date)
+
     /** 生成并保存今日早盘报告，进度通过回调实时上报。 */
     suspend fun generate(
         date: String,
