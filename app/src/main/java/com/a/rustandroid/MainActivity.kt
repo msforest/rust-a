@@ -71,7 +71,7 @@ fun AppRoot(container: AppContainer) {
                     onBack = { detail = null },
                 )
             } else if (showSettings) {
-                SettingsScreen(onBack = { showSettings = false })
+                SettingsScreen(container = container, onBack = { showSettings = false })
             } else {
                 Scaffold(
                     topBar = {
