@@ -4,20 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 红绿灯灯箱 -->
+    <!-- 横向红绿灯灯箱（透明背景，无底板） -->
     <path
         android:fillColor="#263238"
-        android:pathData="M46,16 L62,16 A12,12 0 0,1 74,28 L74,80 A12,12 0 0,1 62,92 L46,92 A12,12 0 0,1 34,80 L34,28 A12,12 0 0,1 46,16 Z" />
+        android:pathData="M29,42 L79,42 A8,8 0 0,1 87,50 L87,58 A8,8 0 0,1 79,66 L29,66 A8,8 0 0,1 21,58 L21,50 A8,8 0 0,1 29,42 Z" />
     <!-- 灯罩凹槽 -->
-    <path android:fillColor="#12171B" android:pathData="M44.8,34 a9.2,9.2 0 1,0 18.4,0 a9.2,9.2 0 1,0 -18.4,0 Z" />
-    <path android:fillColor="#12171B" android:pathData="M44.8,54 a9.2,9.2 0 1,0 18.4,0 a9.2,9.2 0 1,0 -18.4,0 Z" />
-    <path android:fillColor="#12171B" android:pathData="M44.8,74 a9.2,9.2 0 1,0 18.4,0 a9.2,9.2 0 1,0 -18.4,0 Z" />
-    <!-- 红 / 黄 / 绿三灯 -->
-    <path android:fillColor="#FF3B30" android:pathData="M46.5,34 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0 Z" />
-    <path android:fillColor="#FFC107" android:pathData="M46.5,54 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0 Z" />
-    <path android:fillColor="#34C759" android:pathData="M46.5,74 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0 Z" />
+    <path android:fillColor="#12171B" android:pathData="M24.8,54 a8.2,8.2 0 1,0 16.4,0 a8.2,8.2 0 1,0 -16.4,0 Z" />
+    <path android:fillColor="#12171B" android:pathData="M45.8,54 a8.2,8.2 0 1,0 16.4,0 a8.2,8.2 0 1,0 -16.4,0 Z" />
+    <path android:fillColor="#12171B" android:pathData="M66.8,54 a8.2,8.2 0 1,0 16.4,0 a8.2,8.2 0 1,0 -16.4,0 Z" />
+    <!-- 红 / 黄 / 绿三灯（横向） -->
+    <path android:fillColor="#FF3B30" android:pathData="M26.4,54 a6.6,6.6 0 1,0 13.2,0 a6.6,6.6 0 1,0 -13.2,0 Z" />
+    <path android:fillColor="#FFC107" android:pathData="M47.4,54 a6.6,6.6 0 1,0 13.2,0 a6.6,6.6 0 1,0 -13.2,0 Z" />
+    <path android:fillColor="#34C759" android:pathData="M68.4,54 a6.6,6.6 0 1,0 13.2,0 a6.6,6.6 0 1,0 -13.2,0 Z" />
     <!-- 高光 -->
-    <path android:fillColor="#FFE0DE" android:pathData="M50.8,30.3 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
-    <path android:fillColor="#FFF3E0" android:pathData="M50.8,50.3 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
-    <path android:fillColor="#E8F5E9" android:pathData="M50.8,70.3 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
+    <path android:fillColor="#FFE0DE" android:pathData="M30.8,51.4 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z" />
+    <path android:fillColor="#FFF3E0" android:pathData="M51.8,51.4 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z" />
+    <path android:fillColor="#E8F5E9" android:pathData="M72.8,51.4 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 Z" />
 </vector>

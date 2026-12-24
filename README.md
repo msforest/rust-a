@@ -1,4 +1,4 @@
-# 红红灯 · A股复盘 Android App（Rust 核心 + Kotlin UI）
+# 信号灯 · A股复盘 Android App（Rust 核心 + Kotlin UI）
 
 在手机上查看 A 股每日复盘报告：Kotlin/Compose 做界面，Rust 做行情拉取与报告生成，GitHub Actions 自动构建签名 APK。
 
