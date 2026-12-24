@@ -475,9 +475,6 @@ pub fn render(data: &MorningData) -> String {
     l.push(String::new());
     l.push(format!("**报告生成时间**: {}", data.generated_at));
     l.push("**数据来源**: 腾讯财经、新浪财经、东方财富、同花顺、财联社、华尔街见闻、央视网".to_string());
-    l.push(String::new());
-    l.push("> **免责声明**: 本报告仅供参考，不构成投资建议。隔夜外盘为请求时刻最新报价，可能与正式收盘价有差异；请以交易所官方公告为准。".to_string());
-    l.push(String::new());
     l.join("\n")
 }
 
@@ -491,7 +488,7 @@ mod tests {
         let md = render(&d);
         assert!(md.contains("# A股今日早盘 — 2026-12-23"));
         assert!(md.contains("## 五、今日关注"));
-        assert!(md.contains("免责声明"));
+        assert!(!md.contains("免责声明"));
     }
 
     #[test]

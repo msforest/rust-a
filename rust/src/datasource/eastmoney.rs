@@ -515,3 +515,46 @@ pub struct MarginStreak {
     pub inc_days: i32,
     pub ok: bool,
 }
+
+/// 指数日 K 成交额序列（亿元）：[(日期, 成交额)]，升序。
+/// klines 字段：日期,开,收,高,低,成交量,成交额(元),振幅,涨跌幅,涨跌额,换手率
+async fn index_daily_turnover_yi(http: &HttpClient, secid: &str) -> AppResult<Vec<(String, f64)>> {
+    let url = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
+    let params = vec![
+        ("secid", secid.to_string()),
+        ("fields1", "f1,f2,f3,f4,f5,f6".to_string()),
+        ("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61".to_string()),
+        ("klt", "101".to_string()),
+        ("fqt", "0".to_string()),
+        ("end", "20500101".to_string()),
+        ("lmt", "10".to_string()),
+    ];
+    let text = http.get_eastmoney(url, &params, "https://quote.eastmoney.com/").await?;
+    let json: Value = serde_json::from_str(&text)?;
+    let klines = json["data"]["klines"].as_array().cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    for line in &klines {
+        let parts: Vec<&str> = line.as_str().unwrap_or("").split(',').collect();
+        if parts.len() >= 7 {
+            if let Ok(amt_yuan) = parts[6].trim().parse::<f64>() {
+                out.push((parts[0].to_string(), amt_yuan / 1e8));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 上一交易日「两市成交额」（亿元，上证指数+深证成指，与今日实时口径一致）。
+/// 按 prev_trade_date 匹配最近一根不晚于该日期的日 K（兼容节假日）；任一指数失败返回 None。
+pub async fn prev_two_market_turnover(http: &HttpClient, date: &str) -> Option<f64> {
+    let prev = crate::domain::metrics::prev_trade_date(date);
+    let sh = index_daily_turnover_yi(http, "1.000001").await.ok()?;
+    let sz = index_daily_turnover_yi(http, "0.399001").await.ok()?;
+    let pick = |rows: &[(String, f64)]| -> Option<f64> {
+        rows.iter()
+            .filter(|(d, _)| d.as_str() <= prev.as_str())
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, v)| *v)
+    };
+    Some(pick(&sh)? + pick(&sz)?)
+}

@@ -348,6 +348,58 @@ def tencent_index_volume(code: str, count: int = 7) -> list:
     return []
 
 
+def em_index_daily_turnover_yi(secid: str) -> list:
+    """东财指数日 K 成交额序列（亿元）。返回 [(date, amount_yi)]，升序；失败返回 []。
+    klines 字段：日期,开,收,高,低,成交量,成交额(元),振幅,涨跌幅,涨跌额,换手率"""
+    resp = em_get(
+        "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+        params={
+            "secid": secid,
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+            "klt": "101", "fqt": "0", "end": "20500101", "lmt": "10",
+        },
+        headers={"Referer": "https://quote.eastmoney.com/"},
+        timeout=20,
+    )
+    if resp is None:
+        return []
+    try:
+        klines = ((resp.json().get("data") or {}).get("klines") or [])
+        out = []
+        for line in klines:
+            parts = str(line).split(",")
+            if len(parts) >= 7:
+                amt = safe_float(parts[6])
+                if amt > 0:
+                    out.append((parts[0], amt / 1e8))
+        return out
+    except Exception:
+        return []
+
+
+def prev_two_market_turnover(date: str):
+    """上一交易日两市成交额（亿元，上证指数+深证成指日K同口径）；任一指数失败返回 None。"""
+    d = datetime.strptime(date, "%Y-%m-%d")
+    prev = date
+    for i in range(1, 15):
+        cand = d - timedelta(days=i)
+        if cand.weekday() < 5:
+            prev = cand.strftime("%Y-%m-%d")
+            break
+    sh = em_index_daily_turnover_yi("1.000001")
+    sz = em_index_daily_turnover_yi("0.399001")
+    if not sh or not sz:
+        return None
+
+    def pick(rows):
+        cands = [(day, v) for day, v in rows if day <= prev]
+        return max(cands, key=lambda x: x[0])[1] if cands else None
+
+    a, b = pick(sh), pick(sz)
+    return a + b if a is not None and b is not None else None
+
+
 def tencent_daily_kline(code: str, count: int = 70) -> list:
     """腾讯日 K 收盘价+成交量序列（个股/ETF/指数通用）。返回 [(date, close, volume)]，取最近 count 根。
     与 tencent_index_volume 同接口（ifzq fqkline，不封 IP，不走 em_get 限流）；
@@ -1218,8 +1270,9 @@ class StockReviewer:
         industry_fund = self.get_board_fund_flow("industry", top_n=10)
         concept_fund = self.get_board_fund_flow("concept", top_n=10)
 
-        # 量能温度（vs 5 日均量）/ 全市场涨跌家数 / 涨停题材归因
+        # 量能温度（vs 5 日均量）/ 全市场涨跌家数 / 涨停题材归因 / 昨日两市成交额
         vol_temp = turnover_temp()
+        prev_turnover = prev_two_market_turnover(date)
         breadth = market_breadth()
         ths_reasons = ths_limit_up_reasons(date_ymd)
 
@@ -1390,7 +1443,12 @@ class StockReviewer:
         mid_s = f"{mid_change:+.2f}%" if mid_change is not None else "—"
         report += f"\n| 指标 | 内容 | 说明 |\n"
         report += f"|------|------|------|\n"
-        report += f"| **两市成交额** | {main_turnover:.2f} 亿元 | 上证+深证两只宽基指数 |\n"
+        turnover_cell = f"{main_turnover:.2f} 亿元"
+        if prev_turnover and prev_turnover > 0:
+            diff = main_turnover - prev_turnover
+            pct = diff / prev_turnover * 100
+            turnover_cell += f"（较昨日 {diff:+.2f} 亿元 / {pct:+.2f}%）"
+        report += f"| **两市成交额** | {turnover_cell} | 上证+深证两只宽基指数 |\n"
         report += f"| **指数涨跌比** | 涨 {idx_up} / 跌 {idx_down} / 平 {idx_flat} | 主要指数口径 |\n"
         report += f"| **中位数涨跌幅** | {mid_s} | 主要指数中位数 |\n"
         if breadth.get("up") is not None:
@@ -1838,9 +1896,6 @@ class StockReviewer:
 
 **报告生成时间**: {datetime.now().strftime('%Y-%m-%d %H:%M')}
 **数据来源**: 腾讯财经（指数/持仓个股与 ETF 实时行情、指数日 K 量能）、持仓台账（05-交易与持仓/持仓台账.md，持仓快照与成本/止损口径）、东方财富（四池情绪、龙虎榜、两融余额、全市场涨跌家数、明日解禁/新股，经 `em_get` 串行限流）、同花顺（北向资金 hsgtApi、涨停题材归因）。行业/概念板块涨跌与主力资金流主源为东财 push2，失联时自动降级：行业→同花顺行业主页、概念→新浪概念分类、板块资金流→同花顺板块资金流页（报告相应章节标注口径）
-
-> ⚠️ **免责声明**: 本报告仅供参考，不构成投资建议。行情数据受市场交易时间及网络请求实时性影响，请以交易所官方公告为准。
-
 """
 
         return report

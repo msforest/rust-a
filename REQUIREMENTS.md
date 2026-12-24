@@ -17,7 +17,7 @@
 
 用途：在手机上查看 A 股每日复盘报告与板块龙头报告。行情数据从网络拉取，报告在**本地生成并存储，不上传云端**。
 
-当前状态：已初始化 Git 仓库并推送至 GitHub；GitHub Actions 已成功构建出 arm64-v8a 签名 APK（runs #22 / #24 / #27）。保留 `py/daily_stock_review.py`（每日复盘参考实现）与 `py/fund_sector_leader.py`（板块龙头参考实现），均不参与构建。自动更新已走国内加速镜像。
+当前状态：已初始化 Git 仓库并推送至 GitHub；GitHub Actions 已成功构建出 arm64-v8a 签名 APK（runs #22 / #24 / #27）。保留 `py/daily_stock_review.py`（每日复盘参考实现）与 `py/fund_sector_leader.py`（板块龙头参考实现），均不参与构建。自动更新检查走国内加速镜像，APK 下载直连 GitHub。
 
 ---
 
@@ -90,7 +90,7 @@
 - 生成按钮 + 后台调用 Rust（协程 + 进度提示）
 - 详情页 WebView 渲染 Markdown（`DetailScreen` 改为通用 `title + markdown + onBack`）
 - 本地文件存储（ReportStore / SectorLeaderStore / ReportFileStore，报告落 App 私有目录）、列表索引维护
-- 设置页自动更新（国内加速镜像）
+- 设置页自动更新（检查走镜像，下载直连 GitHub）
 
 ### 3.5 外部依赖
 
@@ -107,7 +107,7 @@
 
 | 模块 | 本期状态 | 说明 / 后期扩展点 |
 |------|----------|------------|
-| **自动更新 App** | ✅ 已实现 | 检查 GitHub Releases 最新版本、语义化版本比较、下载 APK（带进度）、调起系统安装器；对接 tag 触发的 Release 产物。检查与下载均走国内加速镜像（gh-proxy.com / ghfast.top / ghproxy.net），失败自动回退直连；APK 校验 `PK` 头、`.part` 临时文件防脏数据 |
+| **自动更新 App** | ✅ 已实现 | 检查 GitHub Releases 最新版本、语义化版本比较、下载 APK（带进度）、调起系统安装器；对接 tag 触发的 Release 产物。检查走国内加速镜像（gh-proxy.com / ghfast.top / ghproxy.net），失败自动回退直连；APK 下载直连 GitHub 原始链接，校验 `PK` 头、`.part` 临时文件防脏数据 |
 | **配置接口数据源** | 占位 | 入口 + 配置数据结构（ConfigStore）；后期可视化配置 URL/开关/优先级，Rust `config.rs` 改运行时读取 |
 | **持仓台账添加** | 占位 | 入口 + 录入数据骨架（LedgerStore + Position 模型）；后期做录入表单，将来恢复持仓分析时数据现成 |
 
@@ -121,7 +121,7 @@
 4. 根据 `py/daily_stock_review.py`、`py/fund_sector_leader.py`、`py/daily_morning_review.py`、`py/tail_market_buy.py` 转成 Rust（参考实现，非逐行照搬）
 5. **砍掉持仓分析**（原脚本第四章依赖外部台账，本期不做）；但保留台账录入入口
 6. 数据源接口可能失效，保留降级逻辑，失效后续修；配置入口为后续可视化改数据源预留
-7. 报告含免责声明（脚本已有，保留）
+7. 报告不含免责声明（已按要求移除）
 
 ---
 
@@ -211,7 +211,7 @@
 
 1. 先写结论（3 句话，≤100 字）
 2. 一、市场概况（主要指数、两市成交额、涨跌家数、量能温度）
-   > 两市成交额口径：**仅统计上证指数 + 深证成指**两只宽基指数之和（`domain/chapters/market.rs` 的 `TWO_MARKET_NAMES`），已修正此前口径错误。
+   > 两市成交额口径：**仅统计上证指数 + 深证成指**两只宽基指数之和（`domain/chapters/market.rs` 的 `TWO_MARKET_NAMES`），已修正此前口径错误；同时展示较上一交易日的增减额与增减百分比（东财 push2his 日 K 同口径，取数失败时不显示环比）。
 3. 二、行业板块（涨幅前 5 / 跌幅前 5 / 领涨行业）
 4. 三、概念板块（全景概览 / 涨幅前 10 / 跌幅前 10 / 领涨概念）
 5. 四、打板情绪与涨跌停池（涨停/炸板/跌停、晋级率、涨停池、题材归因）
@@ -219,7 +219,7 @@
 7. 六、资金动向（北向资金、两融余额、板块主力资金流）
 8. 七、市场总结
 9. 八、明日关注（解禁 / 新股）
-10. 数据来源 + 免责声明
+10. 数据来源
 
 > 各章节均带降级提示：接口失联时标注口径（如「同花顺行业分类，东财失联已降级」），数据不可用时显示占位文案。
 
@@ -309,7 +309,7 @@ rust-android/
 │   │   │   │   │   └── SectorLeaderViewModel.kt
 │   │   │   │   ├── settings/          # 全局入口：设置页（横切，独立模块）
 │   │   │   │   │   ├── SettingsScreen.kt
-│   │   │   │   │   ├── update/        # 自动更新（已实现，国内加速镜像）
+│   │   │   │   │   ├── update/        # 自动更新（已实现，下载直连 GitHub）
 │   │   │   │   │   ├── datasource/    # 数据源配置（占位）
 │   │   │   │   │   └── ledger/        # 持仓台账添加（占位）
 │   │   │   │   └── placeholder/       # 早盘/尾盘占位页
@@ -346,7 +346,7 @@ rust-android/
 | 新增一个数据源 | 新增 `datasource/xxx.rs` 实现 trait，注册到降级链 | 其他数据源、领域层 |
 | 报告加/删一个章节 | 在 `domain/chapters/` 加文件并在 `mod.rs` 注册表调整顺序 | 编排层、数据源层 |
 | 调整限流 / 重试策略 | 只改 `config.rs` 或 `infra/ratelimit.rs`、`retry.rs` | 业务逻辑 |
-| 调整自动更新镜像 | 只改 `ui/settings/update/UpdateManager.kt` 的 `MIRRORS` 列表 | 业务菜单、Rust 核心 |
+| 调整检查更新镜像 | 只改 `ui/settings/update/UpdateManager.kt` 的 `MIRRORS` 列表（仅影响版本检查，APK 下载直连 GitHub） | 业务菜单、Rust 核心 |
 | 启用「数据源配置」 | 填实 `ui/settings/datasource/` + `ConfigStore`，`config.rs` 改为运行时读取 | 领域层、报告逻辑 |
 | 启用「持仓台账」 | 填实 `ui/settings/ledger/` + `LedgerStore`，复用 `domain/position.rs` | 数据源层、报告编排 |
 | 改 UI 样式 / 换 UI 框架 | 只改 `app/ui/`，Rust 侧不动 | 整个 Rust 核心 |
@@ -424,7 +424,7 @@ rust-android/
 - [x] CI 可构建出可安装的签名 APK（runs #22/#24/#27）
 - [x] 板块龙头菜单可生成报告并进详情
 - [x] 两市成交额仅统计上证指数 + 深证成指
-- [x] 自动更新走国内加速镜像并支持回退直连
+- [x] 自动更新检查走国内加速镜像并支持回退直连，APK 下载直连 GitHub
 - [ ] GitHub Actions 打 tag 发布 Release（待打 `v*` tag 触发）
 - [ ] APK 可安装到 arm64-v8a 设备并正常运行（待真机验收）
 - [x] 签名密钥未泄露到仓库中（Secrets 注入）
@@ -440,7 +440,7 @@ rust-android/
 | 一、项目初始化 | ✅ 完成 | 分层目录、Gradle 配置、.gitignore、自适应图标 |
 | 二、Rust 核心 | ✅ 完成（CI 验证通过） | 数据源/解析/指标/章节/uniffi 导出 |
 | 三、Android 工程 | ✅ 完成 | 复盘列表/生成/详情 WebView/4 个底部菜单/全局入口/本地存储 |
-| 四、自动更新 | ✅ 完成 | GitHub Releases 检查/下载/安装，国内加速镜像 + 直连回退 |
+| 四、自动更新 | ✅ 完成 | GitHub Releases 检查/下载/安装，检查走镜像 + 直连回退，下载直连 GitHub |
 | 五、签名配置 | ✅ 完成 | 本地无密钥回退 debug、CI 读 Secrets 正式签名 |
 | 六、GitHub Actions | ✅ 完成 | `build.yml`：push 构建 + tag 发布 Release，uniffi 绑定生成 |
 | 七、板块龙头 | ✅ 完成（CI 验证通过） | 三步漏斗 + 14 步进度 + Store/Repository/VM/Screen + 底部菜单 |
@@ -456,4 +456,4 @@ rust-android/
 - CI 打包流程：`cargo ndk` 编译 `.so` → `uniffi-bindgen` 生成 Kotlin 绑定（`strip = false`）→ `gradle assembleRelease` → 上传 APK / 打 tag 发 Release。
 - 正式签名需在 GitHub 仓库配置 4 个 Secrets：`KEYSTORE_BASE64`（keystore 的 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；本地无 keystore 时回退 debug 签名。
 
-> **下一步**：本机安装 JDK 17 后可用 `keytool` 生成 keystore 并配置上述 Secrets；需要发布更新时打 `v*` tag 触发 Release，App 内自动更新通过国内加速镜像拉取安装包。
+> **下一步**：本机安装 JDK 17 后可用 `keytool` 生成 keystore 并配置上述 Secrets；需要发布更新时打 `v*` tag 触发 Release，App 内自动更新检查走国内加速镜像，安装包直连 GitHub 下载。

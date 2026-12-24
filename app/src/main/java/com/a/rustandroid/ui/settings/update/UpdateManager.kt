@@ -22,8 +22,9 @@ import java.util.concurrent.TimeUnit
  * 下载任务运行在 Application 级协程中，离开设置页后仍继续；状态由 StateFlow 暴露，
  * 下载完成后界面弹出「是否安装」确认框。
  *
- * 国内网络下 api.github.com / github.com 直连不稳定，因此检查与下载都走国内加速镜像：
+ * 国内网络下 api.github.com 直连不稳定，因此检查更新走国内加速镜像：
  * 按优先级逐个尝试，任一节点失败自动换下一个，全部失败才回退 GitHub 直连。
+ * APK 下载不使用镜像，直接请求 Release 的 GitHub 原始链接。
  */
 class UpdateManager(
     context: Context,
@@ -35,7 +36,7 @@ class UpdateManager(
     companion object {
         private const val GITHUB_API = "https://api.github.com"
 
-        /** 国内加速镜像，按顺序尝试。修改这里即可更换/增减节点。 */
+        /** 仅用于检查更新的国内加速镜像，按顺序尝试；APK 下载不走镜像。 */
         private val MIRRORS = listOf(
             "https://gh-proxy.com",
             "https://ghfast.top",
@@ -67,7 +68,7 @@ class UpdateManager(
     /** 后台下载协程作用域（跟随 App 进程，不随设置页销毁而取消） */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** 最近一次成功的镜像，后续请求优先复用 */
+    /** 最近一次检查更新成功的镜像，后续检查优先复用（不用于 APK 下载） */
     @Volatile
     private var preferredMirror: String? = null
 
@@ -224,7 +225,7 @@ class UpdateManager(
         return a * 10000 + b * 100 + c
     }
 
-    /** 下载 APK 到私有目录，返回本地文件（经国内加速镜像，失败自动切换节点） */
+    /** 下载 APK 到私有目录，返回本地文件（直连 GitHub 原始链接，不使用镜像） */
     suspend fun downloadApk(
         url: String,
         fileName: String,
@@ -233,53 +234,47 @@ class UpdateManager(
         val dir = File(appContext.filesDir, "updates").apply { if (!exists()) mkdirs() }
         val target = File(dir, fileName)
         val tmp = File(dir, "$fileName.part")
-        var lastError: Exception? = null
-        for (mirror in mirrorCandidates()) {
-            try {
-                val req = Request.Builder().url(proxied(mirror, url)).build()
-                downloadClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        lastError = Exception("下载失败: HTTP ${resp.code}")
-                        return@use
-                    }
-                    val body = resp.body
-                    if (body == null) {
-                        lastError = Exception("下载内容为空")
-                        return@use
-                    }
-                    val total = body.contentLength()
+        try {
+            val req = Request.Builder().url(url).build()
+            downloadClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
                     tmp.delete()
-                    body.byteStream().use { input ->
-                        tmp.outputStream().use { output ->
-                            val buf = ByteArray(8192)
-                            var read: Int
-                            var downloaded = 0L
-                            while (input.read(buf).also { read = it } != -1) {
-                                output.write(buf, 0, read)
-                                downloaded += read
-                                if (total > 0) onProgress((downloaded * 100 / total).toInt())
-                            }
+                    return@withContext Result.failure(Exception("下载失败: HTTP ${resp.code}"))
+                }
+                val body = resp.body
+                if (body == null) {
+                    tmp.delete()
+                    return@withContext Result.failure(Exception("下载内容为空"))
+                }
+                val total = body.contentLength()
+                tmp.delete()
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        val buf = ByteArray(8192)
+                        var read: Int
+                        var downloaded = 0L
+                        while (input.read(buf).also { read = it } != -1) {
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            if (total > 0) onProgress((downloaded * 100 / total).toInt())
                         }
                     }
-                    if (!isApk(tmp)) {
-                        lastError = Exception("节点返回了非 APK 内容")
-                        tmp.delete()
-                        return@use
-                    }
-                    target.delete()
-                    if (tmp.renameTo(target)) {
-                        preferredMirror = mirror
-                        return@withContext Result.success(target)
-                    }
-                    lastError = Exception("写入文件失败")
                 }
-            } catch (e: Exception) {
-                lastError = e
+                if (!isApk(tmp)) {
+                    tmp.delete()
+                    return@withContext Result.failure(Exception("下载内容不是有效 APK"))
+                }
+                target.delete()
+                if (tmp.renameTo(target)) {
+                    return@withContext Result.success(target)
+                }
                 tmp.delete()
+                return@withContext Result.failure(Exception("写入文件失败"))
             }
+        } catch (e: Exception) {
+            tmp.delete()
+            Result.failure(e)
         }
-        tmp.delete()
-        Result.failure(Exception("下载失败（已尝试 ${MIRRORS.size} 个加速节点）: ${lastError?.message}"))
     }
 
     /** 调起系统安装器（需 REQUEST_INSTALL_PACKAGES 权限 + 用户授权） */

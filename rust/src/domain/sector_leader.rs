@@ -436,7 +436,7 @@ fn fmt_na(v: Option<f64>) -> String {
     match v { Some(x) => format!("{:.1}", x), None => "—".to_string() }
 }
 
-/// 拼装 Markdown 报告（与复盘/早盘同风格：固定章节 + 口径声明 + 免责声明）。
+/// 拼装 Markdown 报告（与复盘/早盘同风格：固定章节 + 口径声明）。
 pub fn render_sector_leader(data: &SectorLeaderData) -> String {
     let mut l: Vec<String> = Vec::new();
     l.push(format!("# A股资金→板块→龙头 候选报告({})", data.date));
@@ -639,7 +639,7 @@ pub fn render_sector_leader(data: &SectorLeaderData) -> String {
     }
     l.push(String::new());
 
-    // 风险提示与免责声明
+    // 风险提示
     l.push("## 风险提示".to_string());
     l.push(String::new());
     let sh_pct = data.indices.iter().find(|q| q.label == "上证指数").map(|q| q.pct).unwrap_or(0.0);
@@ -654,11 +654,6 @@ pub fn render_sector_leader(data: &SectorLeaderData) -> String {
     }
     l.push("- 漏斗为量化初筛:龙头候选未必是最终赢家,介入请结合介入条件(首次分歧抗跌+资金回流)与失败信号(龙头破位/板块跌破关键均线/资金连续流出/炸板率骤升)。".to_string());
     l.push("- 单票与单板块设仓位上限,不鼓励杠杆重仓。".to_string());
-    l.push(String::new());
-    l.push("---".to_string());
-    l.push(String::new());
-    l.push("**免责声明:以上为量化筛选结果与方法框架,非投资建议,决策与风险由使用者自担。**".to_string());
-    l.push(String::new());
 
     l.join("\n")
 }

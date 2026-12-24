@@ -56,7 +56,13 @@ pub fn render(data: &ReportData) -> String {
         .filter_map(|i| i.turnover_yi)
         .sum();
     let turnover_cell = if turnover > 0.0 {
-        format!("{:.2} 亿元", turnover)
+        let mut cell = format!("{:.2} 亿元", turnover);
+        if let Some(prev) = data.prev_two_market_turnover_yi.filter(|v| *v > 0.0) {
+            let diff = turnover - prev;
+            let pct = diff / prev * 100.0;
+            cell.push_str(&format!("（较昨日 {:+.2} 亿元 / {:+.2}%）", diff, pct));
+        }
+        cell
     } else {
         "—".to_string()
     };
@@ -95,5 +101,21 @@ mod tests {
         let s = render(&data);
         assert!(s.contains("| **两市成交额** | 9000.00 亿元 |"), "{}", s);
         assert!(!s.contains("14000.00"));
+    }
+
+    #[test]
+    fn two_market_turnover_shows_delta_vs_prev_day() {
+        let mut data = ReportData::default();
+        data.indices = vec![
+            quote("上证指数", Some(4000.0)),
+            quote("深证成指", Some(5000.0)),
+        ];
+        data.prev_two_market_turnover_yi = Some(8000.0);
+        let s = render(&data);
+        assert!(s.contains("较昨日 +1000.00 亿元 / +12.50%"), "{}", s);
+
+        data.prev_two_market_turnover_yi = Some(10000.0);
+        let s = render(&data);
+        assert!(s.contains("较昨日 -1000.00 亿元 / -10.00%"), "{}", s);
     }
 }

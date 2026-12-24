@@ -165,7 +165,6 @@ pub fn render(d: &TailData) -> String {
     l.push(format!("- 雷区剔除：{}", d.drop_reason));
     l.push("- 未达门槛：涨幅区间 / 换手率 / 市值 / 近5日涨幅 / 封板 / 形态 / 尾盘资金 / 回撤 / 涨速 / 相对强度任一不满足".to_string());
     l.push(String::new());
-    l.push(format!("> 免责声明：以上为基于 {} 盘中公开数据的规则化筛选结果，不构成投资建议。", d.date));
     l.push("> 仓位与次日执行纪律见「次日 T+1 退出纪律」与「风控底线」。".to_string());
     l.push(String::new());
     l.push("## 次日 T+1 退出纪律".to_string());

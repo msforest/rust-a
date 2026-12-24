@@ -25,8 +25,7 @@ pub fn assemble(data: &ReportData) -> AppResult<String> {
     out.push_str(&summary::render(data));
 
     out.push_str("\n---\n\n");
-    out.push_str("**数据来源**: 腾讯财经（指数/量能）、东方财富（板块/涨停池/龙虎榜/两融/解禁新股）、同花顺（北向资金/涨停题材）、新浪（概念备源）。\n\n");
-    out.push_str("> ⚠️ **免责声明**: 本报告仅供参考，不构成投资建议。行情数据受市场交易时间及网络请求实时性影响，请以交易所官方公告为准。\n");
+    out.push_str("**数据来源**: 腾讯财经（指数/量能）、东方财富（板块/涨停池/龙虎榜/两融/解禁新股）、同花顺（北向资金/涨停题材）、新浪（概念备源）。\n");
 
     Ok(out)
 }

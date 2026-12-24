@@ -4,10 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 红绿灯灯箱 -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M30,70 L45,52 L56,60 L74,36 L74,70 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M26,74 L82,74 L82,78 L26,78 Z" />
+        android:fillColor="#263238"
+        android:pathData="M46,16 L62,16 A12,12 0 0,1 74,28 L74,80 A12,12 0 0,1 62,92 L46,92 A12,12 0 0,1 34,80 L34,28 A12,12 0 0,1 46,16 Z" />
+    <!-- 灯罩凹槽 -->
+    <path android:fillColor="#12171B" android:pathData="M44.8,34 a9.2,9.2 0 1,0 18.4,0 a9.2,9.2 0 1,0 -18.4,0 Z" />
+    <path android:fillColor="#12171B" android:pathData="M44.8,54 a9.2,9.2 0 1,0 18.4,0 a9.2,9.2 0 1,0 -18.4,0 Z" />
+    <path android:fillColor="#12171B" android:pathData="M44.8,74 a9.2,9.2 0 1,0 18.4,0 a9.2,9.2 0 1,0 -18.4,0 Z" />
+    <!-- 红 / 黄 / 绿三灯 -->
+    <path android:fillColor="#FF3B30" android:pathData="M46.5,34 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0 Z" />
+    <path android:fillColor="#FFC107" android:pathData="M46.5,54 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0 Z" />
+    <path android:fillColor="#34C759" android:pathData="M46.5,74 a7.5,7.5 0 1,0 15,0 a7.5,7.5 0 1,0 -15,0 Z" />
+    <!-- 高光 -->
+    <path android:fillColor="#FFE0DE" android:pathData="M50.8,30.3 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
+    <path android:fillColor="#FFF3E0" android:pathData="M50.8,50.3 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
+    <path android:fillColor="#E8F5E9" android:pathData="M50.8,70.3 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 Z" />
 </vector>

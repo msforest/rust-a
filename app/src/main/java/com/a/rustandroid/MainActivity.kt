@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.a.rustandroid.di.AppContainer
 import com.a.rustandroid.ui.detail.DetailScreen
@@ -76,7 +77,7 @@ fun AppRoot(container: AppContainer) {
                 Scaffold(
                     topBar = {
                         TopAppBar(
-                            title = { Text("A股复盘") },
+                            title = { Text(stringResource(R.string.app_name)) },
                             actions = {
                                 IconButton(onClick = { showSettings = true }) {
                                     Icon(Icons.Default.Settings, contentDescription = "设置")

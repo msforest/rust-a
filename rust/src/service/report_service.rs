@@ -80,10 +80,11 @@ pub async fn collect_data(
     data.industry_fund = fallback::fund_flow_or_degraded(em::board_fund_flow(http, "industry").await).await;
     data.concept_fund = fallback::fund_flow_or_degraded(em::board_fund_flow(http, "concept").await).await;
 
-    // 10. 量能 + 涨跌家数
+    // 10. 量能 + 涨跌家数 + 昨日两市成交额
     progress!("正在计算量能与涨跌家数");
     data.volume_ratio = tencent::volume_ratio(http).await;
     data.breadth = em::market_breadth(http).await.unwrap_or_default();
+    data.prev_two_market_turnover_yi = em::prev_two_market_turnover(http, date).await;
 
     // 11. 涨停题材 / 两融
     progress!("正在获取题材与两融");

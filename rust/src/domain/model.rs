@@ -150,6 +150,8 @@ pub struct ReportData {
     pub industry_fund: FundFlow,
     pub concept_fund: FundFlow,
     pub volume_ratio: Option<f64>,
+    /// 上一交易日两市成交额（亿元，上证+深证日K同口径）
+    pub prev_two_market_turnover_yi: Option<f64>,
     pub breadth: Breadth,
     pub themes: ThemeStat,
     pub margin: Margin,
