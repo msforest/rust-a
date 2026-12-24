@@ -29,7 +29,7 @@
 | 技术路线 | Kotlin UI + Rust 核心 | 通过 uniffi 桥接，生态成熟、构建可控 |
 | 构建产物 | APK | 可直接安装，自测与分发 |
 | CPU 架构 | arm64-v8a | 覆盖绝大多数现代 Android 设备 |
-| 签名方案 | 正式签名 + GitHub Secrets | keystore 加密存储，产物可上架分发 |
+| 签名方案 | CI 固定调试密钥（Secrets 可覆盖为正式签名） | 保证每次构建签名一致、可覆盖安装；公开仓库内为自用调试密钥，非正式发布密钥 |
 | GitHub 仓库 | 已创建并推送 | 仓库 `msforest/rust-a` |
 | 业务功能 | A 股每日复盘 + 板块龙头 | 今日早盘 / 今日复盘 / 板块龙头 / 尾盘买入 4 个菜单 |
 | MVP 范围 | 先做「今日复盘」+「板块龙头」 | 早盘、尾盘两个菜单先占位 |
@@ -372,7 +372,7 @@ rust-android/
 4. **安装 Android SDK / NDK** — `android-actions/setup-android@v3`
 5. **编译 Rust 核心** — `cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --release`
 6. **生成 uniffi Kotlin 绑定** — `uniffi-bindgen generate` 到 `$RUNNER_TEMP/uniffi-out`，查找含 `coreGenerateReport` 的 `.kt` 并 sed 改包名为 `bridge/uniffi_bindings.kt`（`Cargo.toml` 设 `strip = false` 保留导出元数据）
-7. **Gradle 构建签名 APK** — `mkdir -p app/keystore` + `./gradlew assembleRelease`（CI 从 Secrets 解码 keystore）
+7. **Gradle 构建签名 APK** — `mkdir -p app/keystore` + `./gradlew assembleRelease`（CI 优先从 Secrets 解码 keystore，未配置时使用 `.github/fixed-keystore.b64` 固定调试密钥）
 8. **上传产物** — `actions/upload-artifact@v4`
 9. **打 tag 时创建 Release** — `softprops/action-gh-release` 上传 APK
 
@@ -385,7 +385,9 @@ rust-android/
 | `KEY_ALIAS` | 签名密钥别名 |
 | `KEY_PASSWORD` | 签名密钥密码 |
 
-签名文件**绝不提交到仓库**，仅在 CI 运行时从 Secrets 解码到临时路径。本地无 keystore 时回退 debug 签名，保证本地/裸仓库也能构建。
+配置上述 4 个 Secrets 后，CI 使用正式签名；未配置时 CI 从 `.github/fixed-keystore.b64` 解码固定调试密钥（别名 `androiddebugkey`、密码 `android`），确保每次 CI 构建签名一致，旧版本可覆盖升级。本地无 `keystore.properties` 时回退 Android 默认 debug 签名，保证裸仓库也能构建。
+
+> 注意：v1.2.3 及更早版本使用 runner 每次随机生成的 debug 密钥，无法与固定密钥兼容，首次需卸载旧版再安装 v1.2.4；此后各版本均可直接覆盖安装。
 
 **CI 构建记录**：runs #22 / #24 / #27 已成功产出 `app-release-arm64` 签名 APK。期间修复：Gradle 报错 annotation 提取、uniffi 绑定生成与 JNA 依赖、adaptive-icon 归入 `mipmap-anydpi-v26`、Kotlin 升级到 1.9.25 匹配 Compose Compiler 1.5.15、`StockSnap.price` 字段补全。
 
@@ -427,7 +429,7 @@ rust-android/
 - [x] 自动更新检查走国内加速镜像并支持回退直连，APK 下载直连 GitHub
 - [ ] GitHub Actions 打 tag 发布 Release（待打 `v*` tag 触发）
 - [ ] APK 可安装到 arm64-v8a 设备并正常运行（待真机验收）
-- [x] 签名密钥未泄露到仓库中（Secrets 注入）
+- [x] CI 签名固定，解决覆盖安装冲突（正式密钥可通过 Secrets 覆盖）
 - [x] 早盘 / 尾盘两个菜单可生成报告、本地存档、列表与详情展示
 - [x] 全局入口可进入设置页，三个占位模块（更新/配置/台账）可打开但不崩溃
 
@@ -441,7 +443,7 @@ rust-android/
 | 二、Rust 核心 | ✅ 完成（CI 验证通过） | 数据源/解析/指标/章节/uniffi 导出 |
 | 三、Android 工程 | ✅ 完成 | 复盘列表/生成/详情 WebView/4 个底部菜单/全局入口/本地存储 |
 | 四、自动更新 | ✅ 完成 | GitHub Releases 检查/下载/安装，检查走镜像 + 直连回退，下载直连 GitHub |
-| 五、签名配置 | ✅ 完成 | 本地无密钥回退 debug、CI 读 Secrets 正式签名 |
+| 五、签名配置 | ✅ 完成 | 本地无密钥回退 debug、CI 固定调试密钥（Secrets 可覆盖为正式签名） |
 | 六、GitHub Actions | ✅ 完成 | `build.yml`：push 构建 + tag 发布 Release，uniffi 绑定生成 |
 | 七、板块龙头 | ✅ 完成（CI 验证通过） | 三步漏斗 + 14 步进度 + Store/Repository/VM/Screen + 底部菜单 |
 | 八、两市成交额口径 | ✅ 完成 | 仅统计上证指数 + 深证成指，含单测 |
@@ -454,6 +456,6 @@ rust-android/
 - **本地环境无 Rust / JDK / Gradle / Android SDK / NDK**，无法本地编译验证（JDK 17 由用户本机安装，未在当前环境完成）。
 - 编译正确性以 **GitHub Actions 构建**为准，已通过 runs #22 / #24 / #27 验证。
 - CI 打包流程：`cargo ndk` 编译 `.so` → `uniffi-bindgen` 生成 Kotlin 绑定（`strip = false`）→ `gradle assembleRelease` → 上传 APK / 打 tag 发 Release。
-- 正式签名需在 GitHub 仓库配置 4 个 Secrets：`KEYSTORE_BASE64`（keystore 的 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；本地无 keystore 时回退 debug 签名。
+- 正式签名需在 GitHub 仓库配置 4 个 Secrets：`KEYSTORE_BASE64`（keystore 的 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；未配置时 CI 用 `.github/fixed-keystore.b64` 固定调试密钥，本地无 keystore 时回退 debug 签名。
 
 > **下一步**：本机安装 JDK 17 后可用 `keytool` 生成 keystore 并配置上述 Secrets；需要发布更新时打 `v*` tag 触发 Release，App 内自动更新检查走国内加速镜像，安装包直连 GitHub 下载。

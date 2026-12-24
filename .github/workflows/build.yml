@@ -116,21 +116,37 @@ jobs:
           grep -E "^package|fun core|interface ReportProgress" "$DEST/uniffi_bindings.kt" | head -20
 
       - name: Restore signing keystore
-        if: env.KEYSTORE_BASE64 != ''
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -e
           mkdir -p app/keystore
-          echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.jks
-          keytool -list -keystore app/keystore/release.jks -storepass "$KEYSTORE_PASSWORD" > /dev/null
-          cat > keystore.properties <<EOF
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.jks
+            keytool -list -keystore app/keystore/release.jks -storepass "$KEYSTORE_PASSWORD" > /dev/null
+            cat > keystore.properties <<EOF
           storeFile=app/keystore/release.jks
           storePassword=$KEYSTORE_PASSWORD
           keyAlias=$KEY_ALIAS
           keyPassword=$KEY_PASSWORD
           EOF
+          else
+            # 未配置 Secrets 时使用固定调试密钥，确保每次 CI 构建签名一致、可覆盖安装
+            base64 -d .github/fixed-keystore.b64 > app/keystore/fixed.p12
+            keytool -importkeystore -noprompt \
+              -srckeystore app/keystore/fixed.p12 -srcstoretype PKCS12 -srcstorepass android \
+              -srcalias androiddebugkey \
+              -destkeystore app/keystore/release.jks -deststoretype JKS -deststorepass android \
+              -destalias androiddebugkey -destkeypass android
+            cat > keystore.properties <<EOF
+          storeFile=app/keystore/release.jks
+          storePassword=android
+          keyAlias=androiddebugkey
+          keyPassword=android
+          EOF
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -175,11 +191,10 @@ jobs:
         with:
           files: ${{ steps.apk.outputs.path }}
           body: |
-            ## v1.2.3 更新
-            - 应用更名为「红红灯」，启动器图标改为红绿灯样式
-            - 今日复盘「两市成交额」新增较昨日增减额与增减百分比（东财日 K 同口径）
-            - 自动更新 APK 改为直连 GitHub 原始链接下载（版本检查仍保留镜像兜底）
-            - 移除各报告中的免责声明
+            ## v1.2.4 更新
+            - 修复 CI 构建签名不一致导致的「软件包与现有软件包存在冲突」：启用固定签名密钥，后续版本可直接覆盖安装
+            - 注意：从 v1.2.3 及更早版本升级需先卸载旧版一次（旧版使用的是每次构建随机生成的调试密钥，无法复用）
+            - 包含 v1.2.3 全部功能：更名「红红灯」、红绿灯图标、两市成交额较昨日环比、APK 直连 GitHub 下载、移除免责声明
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
