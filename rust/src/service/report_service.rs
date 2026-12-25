@@ -19,6 +19,7 @@ pub async fn collect_data(
     let date_ymd: String = date.chars().filter(|c| *c != '-').collect();
     let mut data = ReportData::default();
     data.date = date.to_string();
+    data.pools_ok = true;
 
     let total_steps = 12u32;
     let mut step = 0u32;
@@ -43,11 +44,15 @@ pub async fn collect_data(
 
     // 4. 涨停池
     progress!("正在获取涨停池");
-    data.zt_pool = em::zt_pool(http, &date_ymd).await.unwrap_or_default();
+    let zt_res = em::zt_pool(http, &date_ymd).await;
+    data.pools_ok &= zt_res.is_ok();
+    data.zt_pool = zt_res.unwrap_or_default();
 
     // 5. 炸板/跌停池 -> 情绪
     progress!("正在计算打板情绪");
-    let zb = em::zb_pool(http, &date_ymd).await.unwrap_or_default();
+    let zb_res = em::zb_pool(http, &date_ymd).await;
+    data.pools_ok &= zb_res.is_ok();
+    let zb = zb_res.unwrap_or_default();
     let dt = em::dt_pool(http, &date_ymd).await.unwrap_or_default();
     let mut ladder_vec: Vec<(i32, usize)> = Vec::new();
     for row in &data.zt_pool {
@@ -65,7 +70,9 @@ pub async fn collect_data(
 
     // 6. 昨涨停晋级
     progress!("正在计算晋级率");
-    data.yesterday = em::yesterday_zt(http, &date_ymd).await.unwrap_or_default();
+    let yzt_res = em::yesterday_zt(http, &date_ymd).await;
+    data.pools_ok &= yzt_res.is_ok();
+    data.yesterday = yzt_res.unwrap_or_default();
 
     // 7. 龙虎榜
     progress!("正在获取龙虎榜");

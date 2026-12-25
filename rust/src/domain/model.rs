@@ -157,4 +157,6 @@ pub struct ReportData {
     pub margin: Margin,
     pub lift_tomorrow: Vec<LiftRow>,
     pub ipo_tomorrow: Vec<IpoRow>,
+    /// 涨停/炸板/昨涨停三池是否均请求成功（区别于成功返回空数组）
+    pub pools_ok: bool,
 }

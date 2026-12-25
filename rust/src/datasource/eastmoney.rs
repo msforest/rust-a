@@ -112,13 +112,18 @@ pub async fn yesterday_zt(http: &HttpClient, date_ymd: &str) -> AppResult<Yester
     if rows.is_empty() {
         return Ok(YesterdayFollow::default());
     }
-    let advance = rows.iter().filter(|p| sf(p.get("zdp")) >= 9.8).count();
-    let up = rows.iter().filter(|p| sf(p.get("zdp")) > 0.0).count();
-    let rate = (advance as f64 / rows.len() as f64 * 1000.0).round() / 10.0;
+    // 用「现价 p >= 涨停价 ztp」判定仍涨停，兼容 10cm/20cm/5cm(ST)，
+    // 避免 zdp >= 9.8 把涨 9.9% 未封板算晋级、漏掉 ST 涨停。
+    let still_zt = rows.iter().filter(|p| {
+        let price = sf(p.get("p"));
+        let limit = sf(p.get("ztp"));
+        price > 0.0 && limit > 0.0 && price >= limit
+    }).count();
+    let rate = (still_zt as f64 / rows.len() as f64 * 1000.0).round() / 10.0;
     Ok(YesterdayFollow {
         count: rows.len(),
         advance_rate: rate,
-        up_count: up,
+        up_count: still_zt,
     })
 }
 
@@ -136,7 +141,7 @@ pub async fn board_list(http: &HttpClient, board_type: &str) -> AppResult<BoardS
         ("invt", "2".to_string()),
         ("fid", "f3".to_string()),
         ("fs", fs.to_string()),
-        ("fields", "f12,f14,f3,f37".to_string()),
+        ("fields", "f12,f14,f3,f6".to_string()),
     ];
     let text = http.get_eastmoney(&url, &params, "https://quote.eastmoney.com/").await?;
     let json: Value = serde_json::from_str(&text)?;
@@ -146,12 +151,13 @@ pub async fn board_list(http: &HttpClient, board_type: &str) -> AppResult<BoardS
     }
 
     let mut rows: Vec<BoardRow> = diff.iter().map(|it| {
-        let raw = sf(it.get("f37"));
+        // f37 对板块恒返回 "-"，成交额用 f6（元）
+        let raw = sf(it.get("f6"));
         BoardRow {
             code: ss(it.get("f12")),
             name: ss(it.get("f14")),
             change_pct: sf(it.get("f3")),
-            turnover_yi: if raw != 0.0 { Some(raw / 10000.0) } else { None },
+            turnover_yi: if raw > 0.0 { Some(raw / 1e8) } else { None },
             src: None,
         }
     }).collect();
@@ -206,7 +212,11 @@ pub async fn board_fund_flow(http: &HttpClient, board_type: &str) -> AppResult<F
         name: ss(it.get("f14")),
         change_pct: sf(it.get("f3")),
         main_net: sf(it.get("f62")),
-        main_pct: it.get("f184").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()),
+        main_pct: it.get("f184").and_then(|v| match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.parse::<f64>().ok(),
+            _ => None,
+        }),
         leader: ss(it.get("f204")),
     }).collect();
     rows.sort_by(|a, b| b.main_net.partial_cmp(&a.main_net).unwrap_or(std::cmp::Ordering::Equal));

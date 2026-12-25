@@ -1,7 +1,8 @@
 //! 章节：四、打板情绪与涨跌停池
+use crate::domain::metrics::{Regime, RegimeOutcome};
 use crate::domain::model::ReportData;
 
-pub fn render(data: &ReportData) -> String {
+pub fn render(data: &ReportData, regime: &RegimeOutcome) -> String {
     let mut s = String::new();
     let st = &data.sentiment;
     s.push_str("## 四、打板情绪与涨跌停池\n\n");
@@ -10,7 +11,7 @@ pub fn render(data: &ReportData) -> String {
     s.push_str(&format!("- **炸板家数**: {} 只\n", st.zb_count));
     s.push_str(&format!("- **跌停家数**: {} 只\n", st.dt_count));
     s.push_str(&format!("- **炸板率**: {:.1}%\n", st.break_rate));
-    s.push_str(&format!("- **情绪周期定位**: {}\n", st.cycle));
+    s.push_str(&format!("- **情绪周期定位**: **{}**\n", regime.regime.label()));
     s.push_str(&format!("- **最高连板**: {} 板\n", st.max_height));
     if !st.ladder.is_empty() {
         let ladder = st.ladder.iter()
@@ -30,11 +31,25 @@ pub fn render(data: &ReportData) -> String {
     }
     s.push('\n');
 
+    s.push_str("### 🧭 情绪周期判据（否决式优先级）\n\n");
+    if regime.regime == Regime::InsufficientData {
+        s.push_str("> ⚠️ 关键池取数失败，情绪周期未判定，本次结果不可用于仓位推断。\n\n");
+    }
+    for r in &regime.reasons {
+        s.push_str(&format!("- **判断依据**: {}\n", r));
+    }
+    if !regime.tags.is_empty() {
+        s.push_str(&format!("- **修正标签**: {}\n", regime.tags.join("；")));
+    }
+    s.push_str(&format!("- **明日观察点**: {}\n", regime.watch));
+    s.push_str(&format!("- **失效条件**: {}\n", regime.invalidation));
+    s.push('\n');
+
     s.push_str("### 🏆 涨停池前5（按封板时间）\n\n");
     if data.zt_pool.is_empty() {
         s.push_str("*涨停池数据暂不可获取。*\n\n");
     } else {
-        s.push_str("| 代码 | 名称 | 涨跌幅 | 连板 | 首封时间 | 题材 |\n");
+        s.push_str("| 代码 | 名称 | 涨跌幅 | 连板 | 首封时间 | 行业 |\n");
         s.push_str("|------|------|--------|------|----------|------|\n");
         for r in data.zt_pool.iter().take(5) {
             s.push_str(&format!("| {} | {} | {:+.2}% | {} | {} | {} |\n",

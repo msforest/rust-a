@@ -1,21 +1,24 @@
 //! 章节：七、市场总结 + 八、明日关注
+use crate::domain::metrics::{Regime, RegimeOutcome};
 use crate::domain::model::ReportData;
 
-pub fn render(data: &ReportData) -> String {
+pub fn render(data: &ReportData, regime: &RegimeOutcome) -> String {
     let mut s = String::new();
 
     s.push_str("## 七、市场总结\n\n");
-    let st = &data.sentiment;
-    let summary = format!(
-        "今日市场涨停 {} 家、跌停 {} 家，炸板率 {:.1}%，情绪周期定位为「{}」。{}",
-        st.zt_count, st.dt_count, st.break_rate, st.cycle,
-        match st.cycle.as_str() {
-            "高潮" | "主升" => "顺势而为，聚焦主线龙头，注意高潮后主动兑现。",
-            "发酵" | "启动" => "情绪修复阶段，关注有逻辑的题材延续性。",
-            "退潮" | "分歧" => "控制仓位，规避高位补跌，等待情绪冰点后的新机会。",
-            _ => "观望为主，等待明确信号。",
-        }
-    );
+    let (single_cap, total_cap, action) = regime.regime.discipline();
+    let summary = if regime.regime == Regime::InsufficientData {
+        format!(
+            "今日市场涨停 {} 家、跌停 {} 家，炸板率 {:.1}%。关键数据缺失，情绪周期未判定，不给出仓位推断。",
+            data.sentiment.zt_count, data.sentiment.dt_count, data.sentiment.break_rate
+        )
+    } else {
+        format!(
+            "今日市场涨停 {} 家、跌停 {} 家，炸板率 {:.1}%，情绪周期定位为「{}」。体系映射：单票上限 {} / 总仓上限 {}；{}。",
+            data.sentiment.zt_count, data.sentiment.dt_count, data.sentiment.break_rate,
+            regime.regime.label(), single_cap, total_cap, action
+        )
+    };
     s.push_str(&summary);
     s.push_str("\n\n---\n\n");
 
