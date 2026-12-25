@@ -47,6 +47,8 @@ pub struct Member {
     pub industry: String,     // 行业字段（四池自带）
     pub reason: String,       // 题材归因（同花顺涨停揭秘，+ 号组合）
     pub roles: Vec<String>,
+    pub first_seal: String,   // 首次封板时间 HH:MM:SS（东财涨停池）
+    pub zt_stat: String,      // 几天几板（东财涨停池）
 }
 
 /// 个股批量快照
@@ -90,6 +92,8 @@ pub struct LeaderRow {
     pub name: String,
     pub roles: String,
     pub limit_days: i32,
+    pub first_seal: String,   // 首次封板时间 HH:MM:SS
+    pub zt_stat: String,      // 几天几板
     pub gain5: Option<f64>,
     pub turnover: Option<f64>,
     pub pct: f64,
@@ -102,13 +106,22 @@ pub struct LeaderRow {
     pub margin_ok: Option<bool>,
 }
 
+/// 板块内三角色槽位：情绪龙头 / 容量中军 / 低位补涨
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RolePicks {
+    pub emotion: Option<LeaderRow>,
+    pub midcap: Option<LeaderRow>,
+    pub laggard: Option<LeaderRow>,
+}
+
 /// 单个板块的龙头筛选结果
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BoardPick {
     pub board: BoardFundRow,
     pub rows: Vec<LeaderRow>,
-    pub pick: Option<LeaderRow>,
-    pub emotion: Option<LeaderRow>,
+    pub pick: Option<LeaderRow>,      // 兼容旧口径：等同 roles.laggard
+    pub emotion: Option<LeaderRow>,   // 兼容旧口径：等同 roles.emotion
+    pub roles: RolePicks,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -127,6 +140,42 @@ pub struct SentimentInfo {
     pub ladder: Vec<(i32, usize)>,
 }
 
+/// 数据完整度仪表：记录关键接口成败与逐股字段缺失
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DataQuality {
+    pub checks: Vec<(String, bool)>,
+    pub candidate_stocks: usize,
+    pub missing_gain5: usize,
+    pub missing_flow: usize,
+    pub missing_snap: usize,
+}
+
+impl DataQuality {
+    pub fn ok_count(&self) -> usize {
+        self.checks.iter().filter(|(_, ok)| *ok).count()
+    }
+
+    pub fn score_pct(&self) -> u32 {
+        if self.checks.is_empty() {
+            return 0;
+        }
+        (self.ok_count() * 100 / self.checks.len()) as u32
+    }
+
+    pub fn failed_names(&self) -> Vec<String> {
+        self.checks.iter().filter(|(_, ok)| !*ok).map(|(n, _)| n.clone()).collect()
+    }
+
+    /// 板块资金流为主源，缺失时漏斗无意义；整体完整度 <70% 亦不可信
+    pub fn reliable(&self) -> bool {
+        let board_flow_ok = self.checks.iter()
+            .find(|(n, _)| n.as_str() == "板块资金流")
+            .map(|(_, ok)| *ok)
+            .unwrap_or(false);
+        board_flow_ok && self.score_pct() >= 70
+    }
+}
+
 /// 一份完整板块龙头筛选所需的全部数据快照
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SectorLeaderData {
@@ -138,6 +187,12 @@ pub struct SectorLeaderData {
     pub hsgt: Option<(Option<f64>, Option<f64>)>,
     /// (日期, 两融余额亿, 环比亿)
     pub margin: Option<(String, f64, f64)>,
+    pub breadth: Option<(usize, usize)>,
+    pub regime: String,
+    pub regime_notes: Vec<String>,
+    /// 防守档为 true：漏斗终止，仅输出板块观察名单
+    pub gated: bool,
+    pub quality: DataQuality,
     pub cand_boards: Vec<BoardFundRow>,
     pub dropped_l1: Vec<BoardFundRow>,
     pub ths_src: bool,
@@ -147,6 +202,84 @@ pub struct SectorLeaderData {
 }
 
 // ── 纯计算函数 ───────────────────────────────────────────────────────
+
+/// 第 0 层：市场环境门控。综合指数、炸板率、连板高度与全市场广度分档。
+/// 防守档优先于一切（指数跌≥2% / 炸板率≥40% / 下跌家数占比≥70%），漏斗终止。
+pub fn classify_market_regime(
+    sh_pct: f64,
+    sentiment: &SentimentInfo,
+    breadth: Option<(usize, usize)>,
+) -> (String, Vec<String>) {
+    let mut notes: Vec<String> = Vec::new();
+    let down_ratio = match breadth {
+        Some((u, d)) if u + d > 0 => {
+            notes.push(format!("全市场涨跌家数 {}↑/{}↓", u, d));
+            Some(d as f64 / (u + d) as f64)
+        }
+        _ => None,
+    };
+    let mut defensive = false;
+    if sh_pct <= -2.0 {
+        notes.push(format!("上证 {:+.2}% ≤ -2%", sh_pct));
+        defensive = true;
+    }
+    if sentiment.break_rate >= 40.0 {
+        notes.push(format!("炸板率 {:.1}% ≥ 40%", sentiment.break_rate));
+        defensive = true;
+    }
+    if let Some(r) = down_ratio {
+        if r >= 0.7 {
+            notes.push(format!("下跌占比 {:.0}% ≥ 70%", r * 100.0));
+            defensive = true;
+        }
+    }
+    if defensive {
+        return ("防守".into(), notes);
+    }
+    let strong_breadth = down_ratio.map(|r| r <= 0.35).unwrap_or(false);
+    if sh_pct >= 0.3 && sentiment.break_rate < 30.0 && sentiment.max_height >= 3 && strong_breadth {
+        notes.push(format!(
+            "上证 {:+.2}% · 炸板率 {:.1}% · 最高 {} 板 · 广度扩散",
+            sh_pct, sentiment.break_rate, sentiment.max_height
+        ));
+        return ("进攻".into(), notes);
+    }
+    notes.push(format!(
+        "上证 {:+.2}% · 炸板率 {:.1}% · 最高 {} 板",
+        sh_pct, sentiment.break_rate, sentiment.max_height
+    ));
+    ("震荡".into(), notes)
+}
+
+/// 各环境档对应的最终候选上限与板块分数门槛
+pub fn regime_limits(regime: &str) -> (usize, i32) {
+    match regime {
+        "防守" => (0, SCORE_GATE),
+        "震荡" => (2, SCORE_GATE + 1),
+        _ => (MAX_PICKS, SCORE_GATE),
+    }
+}
+
+/// 首次封板时间排序权重：越早封板分越高；缺失记 0（HH:MM:SS 字典序可比）
+fn seal_rank(s: &str) -> i32 {
+    let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 4 {
+        return 0;
+    }
+    let hhmm: i32 = digits[..4].parse().unwrap_or(0);
+    2400 - hhmm
+}
+
+/// 容量中军按市值分档的换手区间（大市值换手天然更低，避免 5–15% 一刀切）
+fn midcap_turnover_ok(mv: f64, t: f64) -> bool {
+    if mv >= 300.0 {
+        (1.0..=8.0).contains(&t)
+    } else if mv >= 100.0 {
+        (2.0..=12.0).contains(&t)
+    } else {
+        (3.0..=18.0).contains(&t)
+    }
+}
 
 /// 近 n 日涨幅(%): close[last]/close[last-n]-1。数据不足返回 None。
 pub fn gain_over_days(bars: &[(String, f64, f64)], n: usize) -> Option<f64> {
@@ -219,6 +352,8 @@ fn add_member(
     is_zt: bool,
     ld: i32,
     role: &str,
+    first_seal: &str,
+    zt_stat: &str,
 ) {
     if code.is_empty() {
         return;
@@ -234,6 +369,12 @@ fn add_member(
     }
     if !role.is_empty() && !m.roles.iter().any(|r| r == role) {
         m.roles.push(role.to_string());
+    }
+    if !first_seal.is_empty() {
+        m.first_seal = first_seal.to_string();
+    }
+    if !zt_stat.is_empty() {
+        m.zt_stat = zt_stat.to_string();
     }
 }
 
@@ -252,7 +393,8 @@ pub fn board_members(
         for s in pool {
             let hit = board.btype == "行业" && s.industry == *bname;
             if hit {
-                add_member(&mut members, &s.code, &s.name, is_zt, s.limit_days, role);
+                add_member(&mut members, &s.code, &s.name, is_zt, s.limit_days, role,
+                    &s.first_seal, &s.zt_stat);
             }
         }
     }
@@ -261,7 +403,8 @@ pub fn board_members(
         for token in s.reason.split('+') {
             let t = token.trim();
             if !t.is_empty() && (bname.contains(t) || t.contains(bname)) {
-                add_member(&mut members, &s.code, &s.name, true, s.limit_days.max(1), "涨停题材");
+                add_member(&mut members, &s.code, &s.name, true, s.limit_days.max(1), "涨停题材",
+                    &s.first_seal, &s.zt_stat);
                 break;
             }
         }
@@ -269,7 +412,7 @@ pub fn board_members(
     // 领涨股补位
     if let Some(lc) = &board.leader_code {
         let c6 = lc.replace("sh", "").replace("sz", "");
-        add_member(&mut members, &c6, &board.leader, false, 0, "领涨股");
+        add_member(&mut members, &c6, &board.leader, false, 0, "领涨股", "", "");
     }
     members
 }
@@ -355,6 +498,8 @@ pub fn pick_leaders(
                 },
                 roles: if roles.is_empty() { "—".to_string() } else { roles.join("/") },
                 limit_days: m.limit_days,
+                first_seal: m.first_seal.clone(),
+                zt_stat: m.zt_stat.clone(),
                 gain5: gain5_map.get(code).cloned().flatten(),
                 turnover,
                 pct: s.map(|x| x.pct).unwrap_or(0.0),
@@ -405,22 +550,56 @@ pub fn pick_leaders(
             row.pass = row.reason.is_empty();
             rows.push(row);
         }
-        // 板块内：合格者按 5 日涨幅升序取首只（涨幅最小者位置最安全）
-        let mut passed: Vec<&LeaderRow> = rows.iter().filter(|r| r.pass).collect();
+        // ── 三角色槽位（同一只股票不重复占位）──
+        // 情绪龙头：最高连板，同高度按首次封板时间早者优先（允许涨幅/换手越界，高位风险）
+        let emotion = rows.iter()
+            .filter(|r| r.limit_days >= 1)
+            .max_by(|a, b| {
+                let ka = (a.limit_days, seal_rank(&a.first_seal), a.gain5.unwrap_or(0.0));
+                let kb = (b.limit_days, seal_rank(&b.first_seal), b.gain5.unwrap_or(0.0));
+                ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
+            }).cloned();
+
+        // 容量中军：市值 ≥100 亿 + 按市值分档换手 + 资金连续性 + 排除 ST/减持/解禁
+        let mut midcap_cands: Vec<&LeaderRow> = rows.iter().filter(|r| {
+            let no_ban = !r.reason.iter().any(|x| {
+                x.contains("ST/退市风险") || x.contains("减持") || x.contains("解禁")
+            });
+            let mv_ok = r.float_mv_yi.map(|v| v >= 100.0).unwrap_or(false);
+            let to_ok = match (r.float_mv_yi, r.turnover) {
+                (Some(mv), Some(t)) => midcap_turnover_ok(mv, t),
+                _ => false,
+            };
+            let flow_ok = r.pos5.map(|p| p >= POS_DAYS_MIN).unwrap_or(false);
+            let gain_ok = r.gain5.map(|g| (10.0..=GAIN5_HI).contains(&g)).unwrap_or(false);
+            no_ban && mv_ok && to_ok && flow_ok && gain_ok
+                && emotion.as_ref().map(|e| e.code != r.code).unwrap_or(true)
+        }).collect();
+        midcap_cands.sort_by(|a, b| {
+            b.main_net_today.unwrap_or(-1e18)
+                .partial_cmp(&a.main_net_today.unwrap_or(-1e18))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let midcap = midcap_cands.first().map(|r| (*r).clone());
+
+        // 低位补涨：合格者按 5 日涨幅升序取首只（涨幅最小者位置相对低，不代表板块龙头）
+        let mut passed: Vec<&LeaderRow> = rows.iter().filter(|r| {
+            r.pass
+                && emotion.as_ref().map(|e| e.code != r.code).unwrap_or(true)
+                && midcap.as_ref().map(|m| m.code != r.code).unwrap_or(true)
+        }).collect();
         passed.sort_by(|a, b| match (a.gain5, b.gain5) {
             (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => std::cmp::Ordering::Equal,
         });
-        let pick = passed.first().map(|r| (*r).clone());
-        // 情绪龙头：板块最高连板（通常涨幅越界，仅供参考）
-        let emotion = rows.iter().max_by(|a, b| {
-            let ka = (a.limit_days, a.gain5.unwrap_or(0.0));
-            let kb = (b.limit_days, b.gain5.unwrap_or(0.0));
-            ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
-        }).cloned();
-        results.push((bname, BoardPick { board: board.clone(), rows, pick, emotion }));
+        let laggard = passed.first().map(|r| (*r).clone());
+        let roles = RolePicks { emotion: emotion.clone(), midcap, laggard: laggard.clone() };
+        results.push((bname, BoardPick {
+            board: board.clone(), rows,
+            pick: laggard, emotion, roles,
+        }));
     }
     results
 }
@@ -436,6 +615,28 @@ fn fmt_na(v: Option<f64>) -> String {
     match v { Some(x) => format!("{:.1}", x), None => "—".to_string() }
 }
 
+/// 单个角色槽位的 Markdown 行
+fn fmt_role(label: &str, r: &LeaderRow, note: &str) -> String {
+    let flow_txt = match r.pos5 { Some(v) => format!("{}/5 天", v), None => "未验证".to_string() };
+    let mg_txt = match r.margin_ok {
+        Some(true) => "两融连增✓",
+        Some(false) => "两融未连增✗",
+        None => "两融未验证",
+    };
+    let seal = if r.first_seal.is_empty() { "—".to_string() } else { r.first_seal.clone() };
+    let stat = if r.zt_stat.is_empty() { String::new() } else { format!(" · {}", r.zt_stat) };
+    let ld = if r.limit_days > 0 { format!(" · {}连板", r.limit_days) } else { String::new() };
+    let note_txt = if note.is_empty() { String::new() } else { format!(" · {}", note) };
+    format!(
+        "- **{}**: {} {}({}{}{}) · 封板 {} · 5日涨幅 {}% · 换手 {}% · 市值 {}亿 · 近5日净流入 {} · 今日主力净额 {} 亿 · {}{}",
+        label, r.code, r.name, r.roles, ld, stat, seal,
+        match r.gain5 { Some(g) => format!("{:+.1}", g), None => "—".to_string() },
+        fmt_na(r.turnover),
+        match r.float_mv_yi { Some(v) => format!("{:.0}", v), None => "—".to_string() },
+        flow_txt, fmt_net(r.main_net_today), mg_txt, note_txt
+    )
+}
+
 /// 拼装 Markdown 报告（与复盘/早盘同风格：固定章节 + 口径声明）。
 pub fn render_sector_leader(data: &SectorLeaderData) -> String {
     let mut l: Vec<String> = Vec::new();
@@ -448,6 +649,30 @@ pub fn render_sector_leader(data: &SectorLeaderData) -> String {
     ));
     l.push(String::new());
     l.push("**口径声明**:候选池=强势股口径(涨停/炸板/昨涨停/涨停题材/领涨股),非全板块成员;「逻辑硬度」不自动打分(人工确认);「亏损」筛查未验证;北向仅整体口径(个股/行业持股明细 2024-08 起停止披露)。".to_string());
+    l.push(String::new());
+
+    // 第 0 层：环境门控 + 数据完整度仪表
+    let regime_desc = if data.regime_notes.is_empty() {
+        "环境指标不足".to_string()
+    } else {
+        data.regime_notes.join("; ")
+    };
+    l.push(format!("**第 0 层环境门控:{}**({})", data.regime, regime_desc));
+    if data.gated {
+        l.push("> 🛑 防守档已触发：漏斗终止，以下板块与打分仅作观察，不输出个股候选。".to_string());
+    }
+    l.push(String::new());
+    let q = &data.quality;
+    let failed = q.failed_names();
+    let failed_txt = if failed.is_empty() { "无".to_string() } else { failed.join("、") };
+    l.push(format!(
+        "> 数据完整度：{}/{} 项成功({}%) · 候选股 {} 只，其中缺 5日涨幅 {} / 资金流 {} / 快照 {} · 失败源：{}",
+        q.ok_count(), q.checks.len(), q.score_pct(),
+        q.candidate_stocks, q.missing_gain5, q.missing_flow, q.missing_snap, failed_txt
+    ));
+    if !q.reliable() {
+        l.push("> ⚠️ 数据完整度不足(<70% 或板块资金流缺失)，本次结果可能失真，请谨慎参考。".to_string());
+    }
     l.push(String::new());
 
     // 一、盘面环境
@@ -539,70 +764,50 @@ pub fn render_sector_leader(data: &SectorLeaderData) -> String {
         l.push(String::new());
     }
 
-    // 四、Layer 3 龙头锁定
-    l.push("## 四、Layer 3 龙头锁定".to_string());
+    // 四、Layer 3 三角色槽位
+    l.push("## 四、Layer 3 三角色槽位(情绪龙头 / 容量中军 / 低位补涨)".to_string());
     l.push(String::new());
     l.push(format!(
-        "硬性过滤:5日涨幅 {:.0}–{:.0}% · 换手 {:.0}–{:.0}% · 近5日主力净流入 ≥{} 天 · 剔除 ST/近5日减持/90天解禁>流通{:.0}%(亏损未验证)",
+        "低位补涨硬过滤:5日涨幅 {:.0}–{:.0}% · 换手 {:.0}–{:.0}% · 近5日主力净流入 ≥{} 天 · 剔除 ST/近7日减持/90天解禁>流通{:.0}%;容量中军按市值分档换手;情绪龙头不限涨幅/换手(高位风险)。三角色互不重复,亏损未验证。",
         GAIN5_LO, GAIN5_HI, TURNOVER_LO, TURNOVER_HI, POS_DAYS_MIN, UNLOCK_RATIO_MAX
     ));
     l.push(String::new());
-    if data.picks.is_empty() {
+    if data.gated {
+        l.push("**防守档漏斗终止:不输出个股候选。**".to_string());
+        l.push(String::new());
+    } else if data.picks.is_empty() {
         l.push("**Layer 2 无板块达标,未进入个股筛选。**".to_string());
         l.push(String::new());
-    }
-    let mut has_pick = false;
-    for (bname, res) in &data.picks {
-        match &res.pick {
-            None => {
-                l.push(format!("**{}**:候选 {} 只,无一通过硬性过滤 → 该板块暂无合格龙头,不给次优凑数。", bname, res.rows.len()));
+    } else {
+        let mut has_any = false;
+        for (bname, res) in &data.picks {
+            l.push(format!("### {}", bname));
+            l.push(String::new());
+            let mut any = false;
+            if let Some(r) = &res.roles.emotion {
+                any = true;
+                has_any = true;
+                l.push(fmt_role("情绪龙头(高位风险,不构成候选)", r, "同连板按首次封板时间早者优先"));
             }
-            Some(p) => {
-                has_pick = true;
-                let flow_txt = match p.pos5 { Some(v) => format!("{}/5 天", v), None => "未验证".to_string() };
-                let mg_txt = match p.margin_ok {
-                    Some(true) => "两融连增✓",
-                    Some(false) => "两融未连增✗",
-                    None => "两融未验证",
-                };
-                l.push(format!("**{} → {} {}**({})", bname, p.code, p.name, p.roles));
-                l.push(format!(
-                    "- 5日涨幅 {}% · 换手 {}% · 近5日主力净流入 {} · 今日主力净额 {} 亿 · {}",
-                    match p.gain5 { Some(g) => format!("{:+.1}", g), None => "—".to_string() },
-                    fmt_na(p.turnover), flow_txt, fmt_net(p.main_net_today), mg_txt
-                ));
-                let others: Vec<&LeaderRow> = res.rows.iter()
-                    .filter(|r| r.pass && r.code != p.code).collect();
-                if !others.is_empty() {
-                    let txt: Vec<String> = others.iter().take(3).map(|r| {
-                        format!("{} {}(5日{}%)", r.code, r.name,
-                            match r.gain5 { Some(g) => format!("{:+.1}", g), None => "—".to_string() })
-                    }).collect();
-                    l.push(format!("- 同板块其余合格者:{}", txt.join(", ")));
-                }
+            if let Some(r) = &res.roles.midcap {
+                any = true;
+                has_any = true;
+                l.push(fmt_role("容量中军", r, "市值≥100亿·分档换手·资金连续性"));
             }
+            if let Some(r) = &res.roles.laggard {
+                any = true;
+                has_any = true;
+                l.push(fmt_role("低位补涨", r, "合格者中5日涨幅最小,不代表板块龙头"));
+            }
+            if !any {
+                l.push(format!("- 候选 {} 只,三角色均无符合条件者,不给次优凑数。", res.rows.len()));
+            }
+            l.push(String::new());
         }
-    }
-    if !has_pick && !data.picks.is_empty() {
-        l.push("**今日无板块产出合格龙头。**".to_string());
-    }
-    l.push(String::new());
-
-    // 情绪龙头参考
-    let emo_rows: Vec<(&String, &LeaderRow)> = data.picks.iter()
-        .filter_map(|(b, r)| r.emotion.as_ref().filter(|e| e.limit_days >= 1).map(|e| (b, e)))
-        .collect();
-    if !emo_rows.is_empty() {
-        l.push("### 情绪龙头参考(板块最高连板,通常 5 日涨幅越界,不构成候选)".to_string());
-        l.push(String::new());
-        l.push("| 板块 | 代码 | 名称 | 连板 | 5日涨幅 | 换手% |".to_string());
-        l.push("|---|---|---|---|---|---|".to_string());
-        for (bname, r) in emo_rows {
-            let ld = if r.limit_days == r.limit_days as i32 { format!("{}", r.limit_days) } else { format!("{}", r.limit_days) };
-            l.push(format!("| {} | {} | {} | {} | {} | {} |",
-                bname, r.code, r.name, ld, fmt_na(r.gain5), fmt_na(r.turnover)));
+        if !has_any {
+            l.push("**今日无板块产出合格候选。**".to_string());
+            l.push(String::new());
         }
-        l.push(String::new());
     }
 
     // 落选明细
@@ -649,10 +854,13 @@ pub fn render_sector_leader(data: &SectorLeaderData) -> String {
     if s.break_rate >= 40.0 {
         l.push(format!("- 打板情绪转弱:炸板率 {:.1}%(≥40%),分歧加剧,追高风险高。", s.break_rate));
     }
+    if data.gated {
+        l.push(format!("- 第 0 层环境门控判定为「防守」({}),本次漏斗已终止,不输出个股候选。", data.regime_notes.join("; ")));
+    }
     if data.ths_src {
         l.push("- 东财板块资金流失联,备源样本内口径可能与全量口径有偏差。".to_string());
     }
-    l.push("- 漏斗为量化初筛:龙头候选未必是最终赢家,介入请结合介入条件(首次分歧抗跌+资金回流)与失败信号(龙头破位/板块跌破关键均线/资金连续流出/炸板率骤升)。".to_string());
+    l.push("- 漏斗为量化初筛:三角色候选均未必是最终赢家,介入请结合介入条件(首次分歧抗跌+资金回流)与失败信号(龙头破位/板块跌破关键均线/资金连续流出/炸板率骤升)。".to_string());
     l.push("- 单票与单板块设仓位上限,不鼓励杠杆重仓。".to_string());
 
     l.join("\n")
@@ -720,5 +928,53 @@ mod tests {
         assert!(res.rows.iter().find(|r| r.code == "000001").unwrap().pass);
         assert!(!res.rows.iter().find(|r| r.code == "000002").unwrap().pass);
         assert_eq!(res.pick.as_ref().unwrap().code, "000001");
+    }
+
+    #[test]
+    fn test_classify_market_regime() {
+        let calm = SentimentInfo {
+            zt_count: 40, zb_count: 10, break_rate: 20.0, max_height: 4, ladder: vec![],
+        };
+        assert_eq!(classify_market_regime(0.8, &calm, Some((3000, 2000))).0, "进攻");
+        assert_eq!(classify_market_regime(0.1, &calm, Some((2000, 2500))).0, "震荡");
+        let weak = SentimentInfo { break_rate: 45.0, ..calm.clone() };
+        assert_eq!(classify_market_regime(0.1, &weak, Some((2000, 2500))).0, "防守");
+        assert_eq!(classify_market_regime(-2.5, &calm, None).0, "防守");
+        assert_eq!(regime_limits("防守").0, 0);
+        assert_eq!(regime_limits("震荡").0, 2);
+        assert_eq!(regime_limits("进攻").0, 3);
+    }
+
+    #[test]
+    fn test_pick_leaders_roles() {
+        let mut board = BoardFundRow { name: "测试板块".into(), ..Default::default() };
+        board.btype = "行业".into();
+        let mut m = HashMap::new();
+        m.insert("000001".into(), Member {
+            code: "000001".into(), name: "连板情绪".into(), is_zt: true, limit_days: 4,
+            first_seal: "09:31:00".into(), zt_stat: "4天4板".into(), ..Default::default()
+        });
+        m.insert("000002".into(), Member { code: "000002".into(), name: "大市值中军".into(), ..Default::default() });
+        m.insert("000003".into(), Member { code: "000003".into(), name: "低位补涨".into(), ..Default::default() });
+        let mut members = HashMap::new();
+        members.insert("测试板块".into(), m);
+        let mut snap = HashMap::new();
+        snap.insert("000001".into(), StockSnap { turnover: Some(20.0), float_mv_yi: Some(60.0), main_net: Some(1e8), ..Default::default() });
+        snap.insert("000002".into(), StockSnap { turnover: Some(3.0), float_mv_yi: Some(400.0), main_net: Some(5e8), ..Default::default() });
+        snap.insert("000003".into(), StockSnap { turnover: Some(8.0), float_mv_yi: Some(80.0), main_net: Some(2e8), ..Default::default() });
+        let mut flows = HashMap::new();
+        flows.insert("000002".into(), StockFlow { pos_days: 4, ..Default::default() });
+        flows.insert("000003".into(), StockFlow { pos_days: 4, ..Default::default() });
+        let mut gain5 = HashMap::new();
+        gain5.insert("000001".into(), Some(60.0));
+        gain5.insert("000002".into(), Some(25.0));
+        gain5.insert("000003".into(), Some(22.0));
+        let picks = pick_leaders(&[board], &members, &snap, &flows, &gain5,
+            &HashSet::new(), &HashMap::new(), &HashMap::new());
+        let roles = &picks[0].1.roles;
+        assert_eq!(roles.emotion.as_ref().unwrap().code, "000001");
+        assert_eq!(roles.emotion.as_ref().unwrap().first_seal, "09:31:00");
+        assert_eq!(roles.midcap.as_ref().unwrap().code, "000002");
+        assert_eq!(roles.laggard.as_ref().unwrap().code, "000003");
     }
 }

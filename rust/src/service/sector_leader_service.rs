@@ -1,5 +1,6 @@
-//! 板块龙头服务编排：取数 -> 三步漏斗计算 -> 生成 Markdown 报告。
-//! 每一步失败都降级为空，保证报告总能产出（与复盘脚本一致的容错风格）。
+//! 板块龙头服务编排：取数 -> 第 0 层环境门控 -> 三步漏斗 -> 生成 Markdown。
+//! 每一步失败都降级为空，保证报告总能产出（与复盘脚本一致的容错风格），
+//! 同时通过 DataQuality 仪表显式暴露接口成败与字段缺失，避免静默淘汰误导用户。
 use crate::datasource::{cls, eastmoney as em, tencent, ths, DataSources};
 use crate::domain::sector_leader as sl;
 use crate::domain::sector_leader::*;
@@ -18,6 +19,7 @@ pub async fn generate(
     let mut data = SectorLeaderData::default();
     data.date = date.to_string();
     data.pool_date = date_ymd.clone();
+    let mut quality = DataQuality::default();
 
     let total_steps = 14u32;
     let mut step = 0u32;
@@ -30,10 +32,12 @@ pub async fn generate(
 
     // ── 盘面环境 ──
     progress!("正在获取指数行情");
-    if let Ok(quotes) = tencent::stock_quotes(
+    let idx_res = tencent::stock_quotes(
         http,
         &["sh000001".to_string(), "sh000300".to_string(), "sz399006".to_string()],
-    ).await {
+    ).await;
+    quality.checks.push(("指数行情".into(), idx_res.is_ok()));
+    if let Ok(quotes) = idx_res {
         for (label, code) in [("上证指数", "sh000001"), ("沪深300", "sh000300"), ("创业板指", "sz399006")] {
             if let Some(q) = quotes.get(code) {
                 data.indices.push(IndQuote { label: label.to_string(), price: q.price, pct: q.pct });
@@ -43,13 +47,18 @@ pub async fn generate(
     let sh_pct = data.indices.iter().find(|q| q.label == "上证指数").map(|q| q.pct).unwrap_or(0.0);
 
     progress!("正在获取涨停/炸板池");
-    let zt_raw = em::zt_pool(http, &date_ymd).await.unwrap_or_default();
-    let zb_raw = em::zb_pool(http, &date_ymd).await.unwrap_or_default();
-    // 把东财 LimitPoolRow 转成板匹配的 Member
+    let zt_res = em::zt_pool(http, &date_ymd).await;
+    quality.checks.push(("涨停池".into(), zt_res.is_ok()));
+    let zt_raw = zt_res.unwrap_or_default();
+    let zb_res = em::zb_pool(http, &date_ymd).await;
+    quality.checks.push(("炸板池".into(), zb_res.is_ok()));
+    let zb_raw = zb_res.unwrap_or_default();
+    // 把东财 LimitPoolRow 转成板匹配的 Member，保留首次封板时间与几天几板
     let zt_members: Vec<Member> = zt_raw.iter().map(|r| Member {
         code: r.code.clone(), name: r.name.clone(), is_zt: true,
         limit_days: r.limit_days, industry: r.industry.clone(),
         reason: String::new(), roles: vec!["涨停".to_string()],
+        first_seal: r.first_seal.clone(), zt_stat: r.zt_stat.clone(),
     }).collect();
     let zb_members: Vec<Member> = zb_raw.iter().filter_map(|v| {
         let c = v.get("c")?.as_str()?.to_string();
@@ -58,6 +67,7 @@ pub async fn generate(
         Some(Member {
             code: c, name: n, is_zt: false, limit_days: 0,
             industry: ind, reason: String::new(), roles: vec!["炸板".to_string()],
+            ..Default::default()
         })
     }).collect();
     // 涨停池换手率回退：LimitPoolRow 无换手字段，回退交给快照；这里留空 map
@@ -83,31 +93,52 @@ pub async fn generate(
     };
 
     progress!("正在获取昨涨停池");
-    let yzt_members: Vec<Member> = match em::yesterday_pool(http, &date_ymd).await {
-        Ok(rows) => rows.iter().filter_map(|v| {
-            let c = v.get("c")?.as_str()?.to_string();
-            let n = v.get("n")?.as_str()?.to_string();
-            let ind = v.get("hybk").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            Some(Member {
-                code: c, name: n, is_zt: false, limit_days: 0,
-                industry: ind, reason: String::new(), roles: vec!["昨涨停".to_string()],
-            })
-        }).collect(),
-        Err(_) => Vec::new(),
-    };
+    let yzt_res = em::yesterday_pool(http, &date_ymd).await;
+    quality.checks.push(("昨涨停池".into(), yzt_res.is_ok()));
+    let yzt_members: Vec<Member> = yzt_res.unwrap_or_default().iter().filter_map(|v| {
+        let c = v.get("c")?.as_str()?.to_string();
+        let n = v.get("n")?.as_str()?.to_string();
+        let ind = v.get("hybk").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        Some(Member {
+            code: c, name: n, is_zt: false, limit_days: 0,
+            industry: ind, reason: String::new(), roles: vec!["昨涨停".to_string()],
+            ..Default::default()
+        })
+    }).collect();
+
+    // 广度（市场状态与门控用）
+    let breadth_res = em::market_breadth(http).await;
+    quality.checks.push(("市场广度".into(), breadth_res.is_ok()));
+    let breadth = breadth_res.ok().and_then(|b| match (b.up, b.down) {
+        (Some(u), Some(d)) => Some((u, d)),
+        _ => None,
+    });
+    data.breadth = breadth;
+    let (regime, regime_notes) = sl::classify_market_regime(sh_pct, &data.sentiment, breadth);
+    data.regime = regime.clone();
+    data.regime_notes = regime_notes;
+    data.gated = regime == "防守";
+    let (max_picks, score_gate) = sl::regime_limits(&regime);
 
     progress!("正在获取资金面环境");
-    if let Ok(nb) = ths::northbound(http).await {
+    let nb_res = ths::northbound(http).await;
+    quality.checks.push(("北向资金".into(), nb_res.is_ok()));
+    if let Ok(nb) = nb_res {
         data.hsgt = Some((nb.hgt_close, nb.sgt_close));
     }
-    if let Ok(m) = em::margin_balance(http).await {
+    let margin_res = em::margin_balance(http).await;
+    quality.checks.push(("两融余额".into(), margin_res.is_ok()));
+    if let Ok(m) = margin_res {
         data.margin = Some((m.date, m.balance_yi, m.chg_yi));
     }
 
     // ── Layer 1 资金共识 ──
     progress!("正在获取板块资金流(今日/5日/10日)");
-    let ind_rows = em::board_fund_flow_multi(http, "industry").await.unwrap_or_default();
-    let gn_rows = em::board_fund_flow_multi(http, "concept").await.unwrap_or_default();
+    let ind_res = em::board_fund_flow_multi(http, "industry").await;
+    let gn_res = em::board_fund_flow_multi(http, "concept").await;
+    quality.checks.push(("板块资金流".into(), ind_res.is_ok() && gn_res.is_ok()));
+    let ind_rows = ind_res.unwrap_or_default();
+    let gn_rows = gn_res.unwrap_or_default();
     let ths_src = ind_rows.is_empty() || ind_rows.first().map(|r| r.src == "ths").unwrap_or(false);
     data.ths_src = ths_src;
 
@@ -152,7 +183,9 @@ pub async fn generate(
 
     // ── 候选池构建 + 快照 ──
     progress!("正在构建候选股池与批量快照");
-    let ths_lu = ths::limit_up_stocks(http, &date_ymd).await.unwrap_or_default();
+    let ths_lu_res = ths::limit_up_stocks(http, &date_ymd).await;
+    quality.checks.push(("涨停题材归因".into(), ths_lu_res.is_ok()));
+    let ths_lu = ths_lu_res.unwrap_or_default();
     let mut members_by_board: HashMap<String, HashMap<String, Member>> = HashMap::new();
     for b in &cand_boards {
         let members = sl::board_members(b, &zt_members, &zb_members, &yzt_members, &ths_lu);
@@ -182,7 +215,8 @@ pub async fn generate(
         v.sort();
         v
     };
-    let mut snap = em::stocks_snapshot(http, &all_codes).await.unwrap_or_default();
+    let snap_res = em::stocks_snapshot(http, &all_codes).await;
+    let mut snap = snap_res.unwrap_or_default();
     if snap.is_empty() && !all_codes.is_empty() {
         // 腾讯兜底
         let codes_t: Vec<String> = all_codes.iter().map(|c| {
@@ -195,15 +229,16 @@ pub async fn generate(
             }
         }
     }
+    quality.checks.push(("个股批量快照".into(), !all_codes.is_empty() && snap.len() * 2 >= all_codes.len()));
 
     // ── Layer 2 打分 ──
     progress!("正在进行板块打分");
     for b in &cand_boards {
         let members = members_by_board.get(&b.name).cloned().unwrap_or_default();
         let mut sc = sl::score_board(b, &members, &snap, sh_pct);
-        sc.kept = sc.total >= SCORE_GATE;
+        sc.kept = sc.total >= score_gate;
         if !sc.kept {
-            sc.why = format!("三可量化维合计 {}<{}", sc.total, SCORE_GATE);
+            sc.why = format!("三可量化维合计 {}<{}", sc.total, score_gate);
         }
         data.scores.push((b.name.clone(), sc));
     }
@@ -216,32 +251,49 @@ pub async fn generate(
         let sb = data.scores.iter().find(|(n, _)| n == &b.name).map(|(_, s)| s.total).unwrap_or(0);
         sb.cmp(&sa)
     });
-    kept.truncate(MAX_PICKS);
+    kept.truncate(max_picks);
     data.cand_boards = cand_boards;
 
     // ── Layer 3 龙头锁定 ──
     progress!("正在锁定龙头(逐股取K线与资金流)");
-    let reduce_set = em::recent_reduce_set(http, 7).await.unwrap_or_default();
-    let unlock = em::upcoming_unlock(http, 90).await.unwrap_or_default();
+    let reduce_res = em::recent_reduce_set(http, 7).await;
+    quality.checks.push(("减持公告".into(), reduce_res.is_ok()));
+    let reduce_set = reduce_res.unwrap_or_default();
+    let unlock_res = em::upcoming_unlock(http, 90).await;
+    quality.checks.push(("解禁表".into(), unlock_res.is_ok()));
+    let unlock = unlock_res.unwrap_or_default();
     let mut flows: HashMap<String, StockFlow> = HashMap::new();
     let mut gain5_map: HashMap<String, Option<f64>> = HashMap::new();
+    let mut detail_ok = 0usize;
     for code in &all_codes {
         if let Ok(Some(f)) = em::stock_main_flow(http, code, 5).await {
             flows.insert(code.clone(), f);
         }
         let full = format!("{}{}", if code.starts_with('6') || code.starts_with('9') { "sh" } else { "sz" }, code);
         let bars = tencent::stock_kline(http, &full, 8).await;
-        gain5_map.insert(code.clone(), sl::gain_over_days(&bars, 5));
+        let g5 = sl::gain_over_days(&bars, 5);
+        if flows.contains_key(code) && g5.is_some() {
+            detail_ok += 1;
+        }
+        gain5_map.insert(code.clone(), g5);
     }
+    quality.checks.push(("个股K线与资金流".into(), all_codes.is_empty() || detail_ok * 2 >= all_codes.len()));
+    quality.candidate_stocks = all_codes.len();
+    quality.missing_gain5 = gain5_map.values().filter(|v| v.is_none()).count();
+    quality.missing_flow = all_codes.iter().filter(|c| !flows.contains_key(*c)).count();
+    quality.missing_snap = all_codes.iter().filter(|c| !snap.contains_key(*c)).count();
+
     let mut picks = sl::pick_leaders(
         &kept, &members_by_board, &snap, &flows, &gain5_map,
         &reduce_set, &unlock, &zt_turnover,
     );
     // 最终候选的两融证据（控制调用次数）
     for (_, res) in &mut picks {
-        if let Some(p) = res.pick.as_mut() {
-            if let Ok(Some(m)) = em::margin_streak(http, &p.code, 3).await {
-                p.margin_ok = Some(m.ok);
+        for role in [&mut res.roles.emotion, &mut res.roles.midcap, &mut res.roles.laggard]
+            .into_iter().flatten()
+        {
+            if let Ok(Some(m)) = em::margin_streak(http, &role.code, 3).await {
+                role.margin_ok = Some(m.ok);
             }
         }
     }
@@ -249,7 +301,10 @@ pub async fn generate(
 
     // ── 催化参考 ──
     progress!("正在获取财联社快讯");
-    data.news = cls::telegraph(http, 12).await.unwrap_or_default();
+    let news_res = cls::telegraph(http, 12).await;
+    quality.checks.push(("财联社快讯".into(), news_res.is_ok()));
+    data.news = news_res.unwrap_or_default();
+    data.quality = quality;
 
     cb.on_progress(100, "数据汇总完成".to_string());
     Ok(sl::render_sector_leader(&data))
