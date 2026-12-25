@@ -87,14 +87,16 @@ keytool -genkeypair -v -keystore release.jks -alias rustandroid \
 base64 -w0 release.jks   # Linux；macOS 用 base64 -i release.jks -o -（无换行）
 ```
 
-> 若未配置 Secrets，CI 会用 debug 签名出包，仍可安装，仅签名不同。
-> 签名密钥绝不提交到仓库（`.gitignore` 已排除）。
+> 若未配置 Secrets，CI 会使用仓库内置的固定签名密钥（`.github/fixed-keystore.b64`）出包，各版本签名一致、可直接覆盖安装。
+> 自定义签名密钥绝不提交到仓库（`.gitignore` 已排除）。
 
 ### 4. 触发构建
 
 - 推送到 `main`：构建并在 Actions 页面产出 APK artifact
-- 打 tag（`git tag v1.0.0 && git push origin v1.0.0`）：构建 + 创建 Release 并附带 APK
+- 打 tag（`git tag v1.0.0 && git push origin v1.0.0`）：构建 + 创建 Release 并附带 APK + 自动把 APK 发送到 QQ 邮箱
   - 这个 Release 正是自动更新功能读取的来源
+
+完整的 CI 构建、发版、QQ 邮箱自动推送流程与配置说明见 [docs/ci-release-mail.md](docs/ci-release-mail.md)。
 
 ## 数据来源
 
