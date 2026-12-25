@@ -199,3 +199,16 @@ jobs:
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Send APK to QQ Mail (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          QQ_SMTP_USER: ${{ secrets.QQ_SMTP_USER }}
+          QQ_SMTP_AUTH: ${{ secrets.QQ_SMTP_AUTH }}
+          QQ_MAIL_TO: ${{ secrets.QQ_MAIL_TO }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/send_apk_mail.py
